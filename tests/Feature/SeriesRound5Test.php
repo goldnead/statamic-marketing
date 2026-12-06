@@ -198,6 +198,19 @@ function r5UseDatabaseCacheStore(): void
     ]]);
     app('cache')->forgetDriver('database');
     app()->forgetInstance('cache.store');
+
+    // Under MySQL the DDL above commits implicitly and ends the transaction
+    // RefreshDatabase wrapped the test in, while Laravel's counter still says
+    // one. A SAVEPOINT then runs in autocommit, and the rollback of a failed
+    // DB::transaction() dies on "SAVEPOINT trans2 does not exist" with the
+    // counter stuck at two. Open the transaction again so the connection and
+    // its counter agree. The callers also mark the schema as changed: the two
+    // cache tables outlive the test's rollback and the next one must migrate
+    // from scratch.
+    $connection = DB::connection();
+    if ($connection->transactionLevel() > 0 && ! $connection->getPdo()->inTransaction()) {
+        $connection->getPdo()->beginTransaction();
+    }
 }
 
 /** @return ArrayObject<int, array{sql: string, level: int}> */
@@ -217,6 +230,7 @@ function r5RecordLockStatements(): ArrayObject
 it('nimmt den Unique-Lock des Sync-Jobs nicht innerhalb der Transaktion des Aufrufers', function (): void {
     Queue::fake();
     r5UseDatabaseCacheStore();
+    $this->schemaWasChanged(); // DDL commits under MySQL, see the helper
     r5Template();
     $event = Event::create(['title' => 'Tour Transaktion']);
     $event->publish();
@@ -248,6 +262,7 @@ it('nimmt den Unique-Lock des Sync-Jobs nicht innerhalb der Transaktion des Aufr
 it('reiht nach dem Commit genau einen Job ein, auch bei mehreren Terminen in einer Transaktion', function (): void {
     Queue::fake();
     r5UseDatabaseCacheStore();
+    $this->schemaWasChanged(); // DDL commits under MySQL, see the helper
     r5Template();
     $event = Event::create(['title' => 'Tour Transaktion drei']);
     $event->publish();
@@ -271,6 +286,7 @@ it('reiht nach dem Commit genau einen Job ein, auch bei mehreren Terminen in ein
 it('nimmt keinen Lock und reiht nichts ein, wenn die Transaktion zurückgerollt wird', function (): void {
     Queue::fake();
     r5UseDatabaseCacheStore();
+    $this->schemaWasChanged(); // DDL commits under MySQL, see the helper
     r5Template();
     $event = Event::create(['title' => 'Tour Rollback']);
     $event->publish();
@@ -296,6 +312,7 @@ it('nimmt keinen Lock und reiht nichts ein, wenn die Transaktion zurückgerollt 
 it('wartet bei verschachtelten Transaktionen auf den Commit der äußersten', function (): void {
     Queue::fake();
     r5UseDatabaseCacheStore();
+    $this->schemaWasChanged(); // DDL commits under MySQL, see the helper
     r5Template();
     $event = Event::create(['title' => 'Tour verschachtelt']);
     $event->publish();
