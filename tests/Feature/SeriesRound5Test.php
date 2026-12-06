@@ -200,8 +200,8 @@ function r5UseDatabaseCacheStore(): void
     app()->forgetInstance('cache.store');
 }
 
-/** @return list<array{sql: string, level: int}> */
-function r5RecordLockStatements(): array
+/** @return ArrayObject<int, array{sql: string, level: int}> */
+function r5RecordLockStatements(): ArrayObject
 {
     $log = new ArrayObject;
 
@@ -211,7 +211,7 @@ function r5RecordLockStatements(): array
         }
     });
 
-    return [$log];
+    return $log;
 }
 
 it('nimmt den Unique-Lock des Sync-Jobs nicht innerhalb der Transaktion des Aufrufers', function (): void {
@@ -225,7 +225,7 @@ it('nimmt den Unique-Lock des Sync-Jobs nicht innerhalb der Transaktion des Aufr
     $brandId = app()->bound('brand-context') ? app('brand-context')->currentId() : null;
     expect((new UniqueLock(app(Repository::class)))->acquire(new SyncSeriesJob($brandId)))->toBeTrue();
 
-    [$log] = r5RecordLockStatements();
+    $log = r5RecordLockStatements();
     $baseLevel = DB::transactionLevel();
 
     DB::transaction(function () use ($event, $log, $baseLevel): void {
@@ -239,6 +239,9 @@ it('nimmt den Unique-Lock des Sync-Jobs nicht innerhalb der Transaktion des Aufr
     });
 
     expect(DB::transactionLevel())->toBe($baseLevel);
+    // The attempt did happen, after the commit: a dispatch that got lost
+    // altogether would pass the assertions above just as well.
+    expect(array_filter($log->getArrayCopy(), fn (array $s): bool => $s['level'] === $baseLevel))->not->toBe([]);
     Queue::assertNothingPushed(); // the lock was held: this term shares the open bundle
 });
 
@@ -249,7 +252,7 @@ it('reiht nach dem Commit genau einen Job ein, auch bei mehreren Terminen in ein
     $event = Event::create(['title' => 'Tour Transaktion drei']);
     $event->publish();
 
-    [$log] = r5RecordLockStatements();
+    $log = r5RecordLockStatements();
     $baseLevel = DB::transactionLevel();
 
     DB::transaction(function () use ($event, $log, $baseLevel): void {
@@ -262,6 +265,55 @@ it('reiht nach dem Commit genau einen Job ein, auch bei mehreren Terminen in ein
         Queue::assertNothingPushed();
     });
 
+    Queue::assertPushed(SyncSeriesJob::class, 1);
+});
+
+it('nimmt keinen Lock und reiht nichts ein, wenn die Transaktion zurückgerollt wird', function (): void {
+    Queue::fake();
+    r5UseDatabaseCacheStore();
+    r5Template();
+    $event = Event::create(['title' => 'Tour Rollback']);
+    $event->publish();
+
+    $log = r5RecordLockStatements();
+    $baseLevel = DB::transactionLevel();
+
+    try {
+        DB::transaction(function () use ($event): void {
+            r5Term('2026-10-17 20:00', [], $event);
+
+            throw new RuntimeException('the caller fails after the term was saved');
+        });
+    } catch (RuntimeException) {
+        // expected: the transaction rolled back
+    }
+
+    expect(DB::transactionLevel())->toBe($baseLevel)
+        ->and($log->getArrayCopy())->toBe([]);
+    Queue::assertNothingPushed();
+});
+
+it('wartet bei verschachtelten Transaktionen auf den Commit der äußersten', function (): void {
+    Queue::fake();
+    r5UseDatabaseCacheStore();
+    r5Template();
+    $event = Event::create(['title' => 'Tour verschachtelt']);
+    $event->publish();
+
+    $log = r5RecordLockStatements();
+    $baseLevel = DB::transactionLevel();
+
+    DB::transaction(function () use ($event, $log): void {
+        DB::transaction(function () use ($event): void {
+            r5Term('2026-10-17 20:00', [], $event);
+        });
+
+        // The inner transaction is through, the outer one is still open.
+        expect($log->getArrayCopy())->toBe([], 'cache_locks was touched inside the outer transaction');
+        Queue::assertNothingPushed();
+    });
+
+    expect(DB::transactionLevel())->toBe($baseLevel);
     Queue::assertPushed(SyncSeriesJob::class, 1);
 });
 
