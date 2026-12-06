@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Series: a term saved inside the caller's database transaction (the events addon's create action, an import) no longer takes the `SyncSeriesJob` unique lock inside that transaction. The lock was taken at once, only the push was deferred by `afterCommit()`; with the cache store `database` on Postgres and the lock already held (a second term within the ten seconds of the bundle) the failed lock statement aborted the caller's transaction (`SQLSTATE[25P02]`) and its next statement, so the save ended in an HTTP 500. The listener now dispatches after the commit (`DB::afterCommit()`), and runs at once without a transaction, so there is still one job per brand per bundle.
+
 ## 2.42.0 - 2026-11-18
 
 ### Added

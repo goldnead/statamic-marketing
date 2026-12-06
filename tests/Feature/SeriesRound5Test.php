@@ -22,7 +22,10 @@ use Goldnead\Marketing\Services\SubscriptionService;
 use Goldnead\Marketing\Services\VariantAssigner;
 use Goldnead\Marketing\Support\LayoutBlocks;
 use Goldnead\Suppression\Contracts\Gate;
+use Illuminate\Bus\UniqueLock;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
@@ -161,6 +164,103 @@ it('stößt bei Termin-Ereignissen einen einzigen gebündelten Sync-Job an', fun
     r5Term('2026-10-17 20:00', [], $event);
     r5Term('2026-10-24 20:00', [], $event);
     r5Term('2026-10-31 20:00', [], $event);
+
+    Queue::assertPushed(SyncSeriesJob::class, 1);
+});
+
+/**
+ * Production: Postgres, cache store `database`. A job's unique lock is taken
+ * the moment the dispatch is built — inside the caller's transaction, `afterCommit()`
+ * only defers the push. A lock that is already held makes the INSERT into
+ * `cache_locks` fail, the framework answers with an UPDATE in the same
+ * transaction, and Postgres refuses it (25P02) and every later statement of
+ * the caller. SQLite does not poison a transaction, so the test asserts the
+ * property that prevents it: nothing touches `cache_locks` before the
+ * caller's transaction has committed.
+ */
+function r5UseDatabaseCacheStore(): void
+{
+    Schema::create('cache', function ($table): void {
+        $table->string('key')->primary();
+        $table->mediumText('value');
+        $table->integer('expiration');
+    });
+    Schema::create('cache_locks', function ($table): void {
+        $table->string('key')->primary();
+        $table->string('owner');
+        $table->integer('expiration');
+    });
+
+    config(['cache.default' => 'database', 'cache.stores.database' => [
+        'driver' => 'database',
+        'table' => 'cache',
+        'lock_table' => 'cache_locks',
+    ]]);
+    app('cache')->forgetDriver('database');
+    app()->forgetInstance('cache.store');
+}
+
+/** @return list<array{sql: string, level: int}> */
+function r5RecordLockStatements(): array
+{
+    $log = new ArrayObject;
+
+    DB::listen(function ($query) use ($log): void {
+        if (str_contains($query->sql, 'cache_locks')) {
+            $log[] = ['sql' => $query->sql, 'level' => DB::transactionLevel()];
+        }
+    });
+
+    return [$log];
+}
+
+it('nimmt den Unique-Lock des Sync-Jobs nicht innerhalb der Transaktion des Aufrufers', function (): void {
+    Queue::fake();
+    r5UseDatabaseCacheStore();
+    r5Template();
+    $event = Event::create(['title' => 'Tour Transaktion']);
+    $event->publish();
+
+    // The bundle is already open: the second term inside ten seconds.
+    $brandId = app()->bound('brand-context') ? app('brand-context')->currentId() : null;
+    expect((new UniqueLock(app(Repository::class)))->acquire(new SyncSeriesJob($brandId)))->toBeTrue();
+
+    [$log] = r5RecordLockStatements();
+    $baseLevel = DB::transactionLevel();
+
+    DB::transaction(function () use ($event, $log, $baseLevel): void {
+        r5Term('2026-10-17 20:00', [], $event);
+
+        $inside = array_filter($log->getArrayCopy(), fn (array $s): bool => $s['level'] > $baseLevel);
+        expect($inside)->toBe([], 'cache_locks was touched inside the open transaction');
+
+        // The statement that followed in production and failed with 25P02.
+        $event->update(['title' => 'Tour Transaktion, später']);
+    });
+
+    expect(DB::transactionLevel())->toBe($baseLevel);
+    Queue::assertNothingPushed(); // the lock was held: this term shares the open bundle
+});
+
+it('reiht nach dem Commit genau einen Job ein, auch bei mehreren Terminen in einer Transaktion', function (): void {
+    Queue::fake();
+    r5UseDatabaseCacheStore();
+    r5Template();
+    $event = Event::create(['title' => 'Tour Transaktion drei']);
+    $event->publish();
+
+    [$log] = r5RecordLockStatements();
+    $baseLevel = DB::transactionLevel();
+
+    DB::transaction(function () use ($event, $log, $baseLevel): void {
+        r5Term('2026-10-17 20:00', [], $event);
+        r5Term('2026-10-24 20:00', [], $event);
+        r5Term('2026-10-31 20:00', [], $event);
+
+        $inside = array_filter($log->getArrayCopy(), fn (array $s): bool => $s['level'] > $baseLevel);
+        expect($inside)->toBe([], 'cache_locks was touched inside the open transaction');
+        Queue::assertNothingPushed();
+    });
 
     Queue::assertPushed(SyncSeriesJob::class, 1);
 });

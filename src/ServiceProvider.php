@@ -47,6 +47,7 @@ use Goldnead\Marketing\Series\SeriesSync;
 use Goldnead\Marketing\Support\ConfiguredPostalLine;
 use Goldnead\Marketing\Support\Settings;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Statamic\CP\Navigation\NavItem;
@@ -351,8 +352,26 @@ class ServiceProvider extends AddonServiceProvider
                 $occurrence = property_exists($event, 'occurrence') ? $event->occurrence : null;
                 $brandId = $occurrence?->getAttribute('brand_id')
                     ?? (app()->bound('brand-context') ? app('brand-context')->currentId() : null);
+                $brandId = $brandId === null ? null : (int) $brandId;
 
-                SyncSeriesJob::dispatch($brandId === null ? null : (int) $brandId)->afterCommit();
+                // The whole dispatch waits for the caller's commit, not only
+                // the push. `afterCommit()` on the pending dispatch defers the
+                // push but not the unique lock, which is taken right away —
+                // inside the caller's transaction, on the same connection when
+                // the cache store is `database`. A lock that is already held
+                // (the second term inside the bundle's ten seconds) makes that
+                // INSERT fail, and on Postgres the framework's follow-up
+                // UPDATE then runs in an aborted transaction (25P02), which
+                // takes the caller's next statement down with it. Without an
+                // open transaction (console, import, sync queue) this runs at
+                // once, so one job per brand per bundle stays as it was.
+                DB::afterCommit(function () use ($brandId): void {
+                    try {
+                        SyncSeriesJob::dispatch($brandId);
+                    } catch (Throwable $e) {
+                        report($e);
+                    }
+                });
             } catch (Throwable $e) {
                 report($e);
             }
