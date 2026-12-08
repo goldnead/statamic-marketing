@@ -15,6 +15,7 @@ use Goldnead\Marketing\Models\Rating;
 use Goldnead\Marketing\Models\Subscription;
 use Goldnead\Marketing\Support\LayoutBlocks;
 use Goldnead\Marketing\Support\PreferenceLink;
+use Goldnead\Marketing\Support\PublicIssueHtml;
 use Goldnead\Marketing\Support\RenderedMail;
 use Goldnead\Marketing\Support\StatamicReferences;
 use Illuminate\Support\Facades\Log;
@@ -79,6 +80,29 @@ class CampaignRenderer
     public function renderForArchive(Campaign $campaign, MailingList $list): RenderedMail
     {
         return $this->build($campaign, $list, null, null, archive: true);
+    }
+
+    /**
+     * The campaign text alone, rendered with nobody in it: no layout around
+     * it, so no footer, no self-service links and no postal line, and no
+     * message, so no tracking. For a site that shows an issue in its own page
+     * ({@see PublicIssues}) rather than as the
+     * mail document {@see renderForArchive()} returns.
+     *
+     * Same variables as the archive, so a greeting resolves to the neutral
+     * word. What a campaign author wrote into the text itself that is meant
+     * for one reader (a `{{ unsubscribe_url }}` link) is still in the result;
+     * removing it is {@see PublicIssueHtml}'s job.
+     */
+    public function renderContentForArchive(Campaign $campaign, MailingList $list): string
+    {
+        $variables = $this->archiveVariables($campaign, $list, $campaign->subject);
+        $variables += $this->ratingVariables(null, null);
+        $variables['preheader'] = $this->parse((string) ($variables['preheader'] ?? ''), $variables);
+
+        return StatamicReferences::toAbsoluteUrls(
+            $this->parse($this->expandBlockPlaceholders($campaign, $variables), $variables)
+        );
     }
 
     /**
