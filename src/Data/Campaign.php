@@ -4,6 +4,7 @@ namespace Goldnead\Marketing\Data;
 
 use Carbon\CarbonImmutable;
 use Goldnead\Marketing\Contracts\MailClass;
+use Goldnead\Marketing\Services\PublicIssues;
 
 /**
  * A campaign (broadcast) definition. Content is Antlers-enabled HTML that is
@@ -101,6 +102,13 @@ class Campaign
          * @var array<string, mixed>
          */
         public array $meta = [],
+        /**
+         * "Ausgabe #N" of a weekly issue; null on every other campaign
+         * (announcements, follow-ups, segment mails). The one marker that
+         * makes a sent campaign eligible for the public issue pages, see
+         * {@see PublicIssues}.
+         */
+        public ?int $issueNumber = null,
     ) {}
 
     /** Is a test share set that the winner send acts on? */
@@ -231,6 +239,7 @@ class Campaign
             series: $data['series'] ?? null,
             sourceKey: $data['source_key'] ?? null,
             meta: (array) ($data['meta'] ?? []),
+            issueNumber: isset($data['issue_number']) && $data['issue_number'] !== '' ? (int) $data['issue_number'] : null,
         );
     }
 
@@ -258,6 +267,7 @@ class Campaign
             'series' => $this->series,
             'source_key' => $this->sourceKey,
             'meta' => $this->meta,
+            'issue_number' => $this->issueNumber,
         ];
     }
 }

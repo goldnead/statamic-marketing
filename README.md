@@ -821,6 +821,48 @@ multi-brand the index and the feed show whichever brand is current for the
 request; a campaign page derives its brand from the handle, the same way the
 subscribe endpoint derives one from a list handle.
 
+### Weekly issues on the open web, a few days after they went out
+
+The web archive above is a switch per campaign and serves its own page. A site
+that has its own article pages and wants every weekly issue on them
+automatically uses `Goldnead\Marketing\Services\PublicIssues` instead. It
+registers no route; the site renders what it returns in its own design and on
+its own URLs.
+
+An issue is public when all four hold:
+
+1. the site set `marketing.issues.public_after_days` (env
+   `MARKETING_ISSUES_PUBLIC_AFTER_DAYS`) to a number of full days. `null`, the
+   default, means nothing is public, so a package update publishes nothing;
+2. the campaign is **sent**;
+3. it carries an **issue number** (`Campaign::$issueNumber`, column
+   `issue_number`, "Ausgabe #N"). This is how a weekly issue is told from an
+   announcement, a follow-up or a segment mail, which have none and are never
+   public. It is not guessed from a segment or a length;
+4. it was sent at least that many days ago, so the subscribers have it first.
+
+`PublicIssues::all()` returns the public issues newest first and `find($slug)`
+one of them (`ausgabe-{number}-{slug of the subject}`). Each is a
+`Data\PublicIssue` (slug, number, title, excerpt, `sentAt`, `html`). Every call
+renders every issue it returns, so a site should cache the result. Title and
+excerpt are rendered with the same neutral variables as the text. An issue that
+cannot be rendered is left out and logged; it does not hide the others.
+
+`html` is the campaign text alone, never the layout around it, so the footer
+with the unsubscribe link and the postal line are not in it. It is rendered
+with the neutral variables of the web archive (`marketing.archive.neutral_name`
+for a greeting) and then cleaned against an allowlist of elements and attributes (an unknown element is
+unwrapped, active ones such as script, style, form, iframe and video are removed
+with their content; `srcset`, `background`, `ping`, event handlers and styles that
+load something are dropped; comments are removed). Unsubscribe and preference
+links (by path segment and by the addresses this installation builds for a
+subscriber), empty and `#` links, links and images through this addon's own
+endpoints and one-pixel images are removed.
+
+Set the number when a campaign is created, for example in the script that
+creates it (`$campaign->issueNumber = 27;`). Existing campaigns have none and stay
+private until one is given.
+
 ### Sending through a provider that counts clicks
 
 Brevo, Mailgun, Mailchimp and most others rewrite every `href` in the HTML part

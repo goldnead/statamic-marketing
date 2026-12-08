@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.43.0 - 2026-12-08
+
+### Added
+
+- Public weekly issues for a site's own pages. `Services\PublicIssues` returns the sent campaigns that carry an issue number (`Campaign::$issueNumber`, new nullable column `issue_number`) and were sent at least `marketing.issues.public_after_days` full days ago (env `MARKETING_ISSUES_PUBLIC_AFTER_DAYS`, default `null` = nothing public). The text is the campaign content alone, rendered with the archive's neutral variables and cleaned of unsubscribe and preference links, tracking pixels and active markup (`Support\PublicIssueHtml`). No route is registered. See README, "Weekly issues on the open web".
+
+### Upgrading
+
+- One migration (`add_issue_number_to_marketing_campaigns_table`, a nullable column). Every existing campaign keeps no issue number and the feature stays off until `public_after_days` is set, so nothing is published by the update.
+
 ## 2.42.0 - 2026-11-18
 
 ### Added
