@@ -138,6 +138,81 @@ it('carries nothing personal into the public html', function (): void {
         ->toContain('hero.png');
 });
 
+it('lets nothing active or tracking through an allowlist', function (): void {
+    config()->set('marketing.routes.prefix', 'mail');
+
+    ($this->saveCampaign)([
+        'content' => '<p>Anfang</p>'
+            .'<!--[if mso]><a href="https://example.com/!/x/unsubscribe/abc">Abmelden</a><![endif]-->'
+            .'<div style="background:url(https://t.example/p.gif);color:red">Mit Hintergrund</div>'
+            .'<table><tr><td background="https://t.example/b.gif" bgcolor="#fff">Zelle</td></tr></table>'
+            .'<img srcset="https://t.example/s.gif 1x" src="https://example.com/ok.png" alt="ok">'
+            .'<img style="width:1px;height:1px" src="https://example.com/style-pixel.gif" alt="">'
+            .'<img src="'.url('/mail/o/abc.gif').'" alt="">'
+            .'<img src="javascript:alert(1)" alt="">'
+            .'<a href="https://example.com/x" ping="https://t.example/ping">Link</a>'
+            .'<a href="https://example.com/unsub/tok">Unsub</a>'
+            .'<a href="https://example.com/optout/tok">Optout</a>'
+            .'<a href="'.url('/mail/u/tok').'">Eigenes Präfix</a>'
+            .'<a href="https://example.com/artikel/preference-of-singers">Vorlieben von Sänger:innen</a>'
+            .'<video src="https://t.example/v.mp4" autoplay></video><audio src="https://t.example/a.mp3"></audio>'
+            .'<picture><source srcset="https://t.example/p.webp"></picture>'
+            .'<marquee>Laufschrift</marquee>'
+            .'<p style="color:red">Rot</p>'
+            .'<p>Ende</p>',
+    ]);
+
+    $html = app(PublicIssues::class)->all()->first()->html;
+
+    expect($html)
+        ->toContain('Anfang')->toContain('Ende')->toContain('Mit Hintergrund')->toContain('Zelle')
+        ->toContain('Laufschrift')->not->toContain('<marquee')
+        ->toContain('ok.png')->toContain('href="https://example.com/x"')
+        ->toContain('Vorlieben von Sänger:innen')
+        ->not->toContain('Abmelden')->not->toContain('<!--')->not->toContain('unsubscribe')
+        ->not->toContain('t.example')->not->toContain('srcset')->not->toContain('background')
+        ->not->toContain('ping=')->not->toContain('style-pixel')->not->toContain('/mail/o/')
+        ->not->toContain('javascript')->not->toContain('<video')->not->toContain('<audio')
+        ->not->toContain('Unsub')->not->toContain('Optout')->not->toContain('Eigenes Präfix')
+        ->toContain('color:red');
+});
+
+it('keeps the text after a stray closing tag', function (): void {
+    ($this->saveCampaign)(['content' => '<p>Vorher</p></div></td><p>Nachher</p>']);
+
+    expect(app(PublicIssues::class)->all()->first()->html)->toContain('Vorher')->toContain('Nachher');
+});
+
+it('keeps a placeholder out of the title, the excerpt and the address', function (): void {
+    ($this->saveCampaign)(['subject' => 'Hallo {{ first_name }}, Twang', 'preheader' => 'Für {{ name }}']);
+
+    $issue = app(PublicIssues::class)->all()->first();
+
+    expect($issue->title)->not->toContain('{{')->toContain('Twang')
+        ->and($issue->excerpt)->not->toContain('{{')
+        ->and($issue->slug)->not->toContain('first')->toStartWith('ausgabe-25-');
+});
+
+it('treats two campaigns with one number and one subject as one issue, the newer', function (): void {
+    ($this->saveCampaign)(['handle' => 'erste', 'sentAt' => CarbonImmutable::parse('2026-12-01 06:00:00')]);
+    ($this->saveCampaign)(['handle' => 'korrektur', 'sentAt' => CarbonImmutable::parse('2026-12-02 06:00:00')]);
+
+    $all = app(PublicIssues::class)->all();
+
+    expect($all)->toHaveCount(1)->and($all->first()->handle)->toBe('korrektur');
+});
+
+it('does not render an issue whose list is gone, and does not lose the others', function (): void {
+    ($this->saveCampaign)(['handle' => 'ok']);
+    ($this->saveCampaign)(['handle' => 'verwaist', 'subject' => 'Ohne Liste', 'issueNumber' => 26]);
+
+    $orphan = app(CampaignRepository::class)->find('verwaist');
+    $orphan->listHandle = 'gibt-es-nicht';
+    app(CampaignRepository::class)->save($orphan);
+
+    expect(app(PublicIssues::class)->all()->pluck('handle')->all())->toBe(['ok']);
+});
+
 it('resolves the greeting to the neutral word instead of a stranger or a gap', function (): void {
     config()->set('marketing.archive.neutral_name', 'Leser:in');
 

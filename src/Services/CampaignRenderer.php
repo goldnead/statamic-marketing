@@ -922,6 +922,49 @@ class CampaignRenderer
      *
      * @return list<string>
      */
+    /**
+     * The start of every address this installation builds for one subscriber
+     * and of the addon's own machine endpoints (open pixel, click redirect,
+     * one-click unsubscribe), for a caller that has to recognise them in
+     * somebody else's HTML: the public issue pages.
+     *
+     * Asked of the resolvers rather than written down, for the reason given at
+     * {@see selfServiceUrls()}: where those pages live is decided in one place,
+     * and `marketing.routes.prefix` is a setting.
+     *
+     * @return array<int, string>
+     */
+    public function personalLinkPrefixes(): array
+    {
+        $prefixes = $this->selfServiceUrls(new Subscription(['token' => 'x-token-x']));
+
+        $machine = trim((string) config('marketing.routes.prefix', '!/marketing'), '/');
+
+        if ($machine !== '') {
+            $prefixes[] = rtrim(url('/'), '/').'/'.$machine.'/';
+            $prefixes[] = '/'.$machine.'/';
+        }
+
+        return array_values(array_unique($prefixes));
+    }
+
+    /**
+     * Subject and preheader of the public web version: the archive's neutral
+     * variables, so a `{{ first_name }}` in a subject becomes the neutral word
+     * instead of staying in the page title and the address.
+     *
+     * @return array{subject: string, preheader: string}
+     */
+    public function archiveHeadline(Campaign $campaign, MailingList $list): array
+    {
+        $variables = $this->archiveVariables($campaign, $list, $campaign->subject);
+
+        return [
+            'subject' => $this->parse($campaign->subject, $variables),
+            'preheader' => $this->parse((string) $campaign->preheader, $variables),
+        ];
+    }
+
     protected function selfServiceUrls(?Subscription $subscription): array
     {
         $token = $subscription?->token;

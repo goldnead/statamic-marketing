@@ -9,7 +9,9 @@ use Goldnead\Marketing\Data\Campaign;
 use Goldnead\Marketing\Data\PublicIssue;
 use Goldnead\Marketing\Support\PublicIssueHtml;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * The weekly issues a site may show on the open web.
@@ -32,7 +34,12 @@ use Illuminate\Support\Str;
  *
  * The HTML is the campaign text alone, rendered with neutral variables and
  * cleaned of personal parts ({@see PublicIssueHtml}). Layout, footer,
- * unsubscribe link and tracking never get in.
+ * unsubscribe link and tracking never get in. Title and excerpt go through the
+ * same variables, so a `{{ first_name }}` in a subject is not in the page title
+ * or the address either.
+ *
+ * One issue that cannot be rendered is left out and logged; it does not take
+ * the others with it.
  */
 class PublicIssues
 {
@@ -43,46 +50,31 @@ class PublicIssues
     ) {}
 
     /**
-     * Public issues, newest first, rendered. For the one page that shows an
-     * issue use {@see find()}, which renders one; this renders them all, so a
-     * list view should use {@see summaries()}.
+     * Public issues, newest first, each rendered. A list that only needs titles
+     * should cache this: every call renders every issue.
+     *
+     * Two campaigns that would share an address (same number, same subject: a
+     * correction mail) are one issue, the newer one.
      *
      * @return Collection<int, PublicIssue>
      */
     public function all(): Collection
     {
-        return $this->eligible()
-            ->map(fn (Campaign $campaign): ?PublicIssue => $this->build($campaign))
-            ->filter()
-            ->values();
-    }
-
-    /**
-     * The same set without the HTML, cheap enough for an index page: the text
-     * of every issue is not rendered to show a title and a date.
-     *
-     * @return Collection<int, PublicIssue>
-     */
-    public function summaries(): Collection
-    {
-        return $this->eligible()
-            ->map(fn (Campaign $campaign): PublicIssue => $this->make($campaign, ''))
-            ->values();
+        return $this->build($this->eligible());
     }
 
     /** One public issue by its slug, or null (draft, too young, not an issue, unknown). */
     public function find(string $slug): ?PublicIssue
     {
-        $campaign = $this->eligible()->first(fn (Campaign $c): bool => $this->slugFor($c) === $slug);
+        // Only the campaigns with this number are rendered to find it.
+        if (preg_match('/^ausgabe-(\d+)(?:-|$)/', $slug, $match) !== 1) {
+            return null;
+        }
 
-        return $campaign ? $this->build($campaign) : null;
-    }
+        $number = (int) $match[1];
 
-    public function slugFor(Campaign $campaign): string
-    {
-        $words = Str::slug($campaign->subject !== '' ? $campaign->subject : $campaign->name);
-
-        return 'ausgabe-'.$campaign->issueNumber.($words !== '' ? '-'.$words : '');
+        return $this->build($this->eligible()->filter(fn (Campaign $c): bool => $c->issueNumber === $number))
+            ->first(fn (PublicIssue $issue): bool => $issue->slug === $slug);
     }
 
     /** @return Collection<int, Campaign> */
@@ -107,7 +99,27 @@ class PublicIssues
             ->values();
     }
 
-    protected function build(Campaign $campaign): ?PublicIssue
+    /**
+     * @param  Collection<int, Campaign>  $campaigns
+     * @return Collection<int, PublicIssue>
+     */
+    protected function build(Collection $campaigns): Collection
+    {
+        if ($campaigns->isEmpty()) {
+            return collect();
+        }
+
+        $prefixes = $this->renderer->personalLinkPrefixes();
+
+        return $campaigns
+            ->map(fn (Campaign $campaign): ?PublicIssue => $this->make($campaign, $prefixes))
+            ->filter()
+            ->unique(fn (PublicIssue $issue): string => $issue->slug)
+            ->values();
+    }
+
+    /** @param  array<int, string>  $prefixes */
+    protected function make(Campaign $campaign, array $prefixes): ?PublicIssue
     {
         $list = $campaign->listHandle ? $this->lists->find($campaign->listHandle) : null;
 
@@ -118,19 +130,37 @@ class PublicIssues
             return null;
         }
 
-        return $this->make($campaign, PublicIssueHtml::clean($this->renderer->renderContentForArchive($campaign, $list)));
-    }
+        try {
+            $headline = $this->renderer->archiveHeadline($campaign, $list);
 
-    protected function make(Campaign $campaign, string $html): PublicIssue
-    {
+            $html = PublicIssueHtml::clean($this->renderer->renderContentForArchive($campaign, $list), $prefixes);
+        } catch (Throwable $e) {
+            Log::error('[marketing] Public issue ['.$campaign->handle.'] could not be rendered and is left out: '.$e->getMessage());
+
+            return null;
+        }
+
+        // Whatever of a placeholder survived rendering (an escaped one, one in
+        // a form the template engine does not know) is not for the open web.
+        $strip = fn (string $text): string => trim((string) preg_replace('/\{\{.*?\}\}|\{%.*?%\}/s', '', $text));
+
+        $title = $strip($headline['subject']) !== '' ? $strip($headline['subject']) : $strip($campaign->name);
+
         return new PublicIssue(
-            slug: $this->slugFor($campaign),
+            slug: $this->slugFor((int) $campaign->issueNumber, $title),
             handle: $campaign->handle,
             number: (int) $campaign->issueNumber,
-            title: $campaign->subject !== '' ? $campaign->subject : $campaign->name,
-            excerpt: trim((string) $campaign->preheader),
+            title: $title,
+            excerpt: $strip($headline['preheader']),
             sentAt: $campaign->sentAt,
-            html: $html,
+            html: $strip($html),
         );
+    }
+
+    protected function slugFor(int $number, string $title): string
+    {
+        $words = Str::slug($title);
+
+        return 'ausgabe-'.$number.($words !== '' ? '-'.$words : '');
     }
 }
