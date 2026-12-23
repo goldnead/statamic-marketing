@@ -162,7 +162,7 @@ class SendMessageJob implements ShouldQueue
         // campaign is still running must not get the rest of it. SingleSend
         // asks the same question in the same way. Fail closed: no contact to
         // ask is not consent.
-        if ($this->contactOptedOut($subscription)) {
+        if (! $list->separate && $this->contactOptedOut($subscription)) {
             $message->update([
                 'status' => Message::STATUS_SKIPPED,
                 'error' => 'Opted out: the LeadHub contact says do_not_contact, or no contact could be found to ask.',

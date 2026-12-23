@@ -42,9 +42,11 @@ abstract class SubscriptionEvent
             'unsubscribe_url' => $this->subscription->token
                 ? $links->oneClick($this->subscription->token)
                 : null,
-            'preferences_url' => $this->subscription->token
-                ? $links->manage($this->subscription->token)
-                : null,
+            'preferences_url' => match (true) {
+                ! $this->subscription->token => null,
+                $this->subscription->onSeparateList() => $links->oneClick($this->subscription->token),
+                default => $links->manage($this->subscription->token),
+            },
         ], $this->metadata);
     }
 }

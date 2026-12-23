@@ -106,13 +106,15 @@ class UnsubscribeController extends Controller
 
     protected function abgemeldeteSeite($subscription, string $token, MailingListRepository $lists, PreferenceLink $links)
     {
+        $list = $lists->find($subscription->list_handle);
+
         return response()->view('marketing::unsubscribed', [
             'subscription' => $subscription,
-            'list' => $lists->find($subscription->list_handle),
+            'list' => $list,
             // Null on a bare install, and the template then says nothing about
             // preferences at all. Offering a door that is not there was the
             // other half of the duplication.
-            'preferencesUrl' => $links->centerAvailable() ? $links->manage($token) : null,
+            'preferencesUrl' => $links->centerAvailable() && ! $list?->separate ? $links->manage($token) : null,
         ]);
     }
 }

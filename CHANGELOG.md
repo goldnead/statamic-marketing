@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.44.0 - 2026-12-23
+
+### Added
+
+- Lists kept for somebody else (`MailingList::$separate`, `separate: true` in YAML, new column on `marketing_lists`), for a platform whose customers write to their own people. Subscribers of such a list never become LeadHub contacts, nothing is written on a contact who exists under the same address, and a send does not ask for one. The list stays out of everybody else's preference centre, and its mails link to the addon's own unsubscribe page. The suppression list still holds. See README, "A list you keep for somebody else".
+- `MailingList::$fromName` (`from_name`): the sender name of the confirmation mail, and on a separate list also of campaigns that name none. The address stays that of the installation.
+- Campaigns on a separate list go out without `footer.postal_line` and are not recorded as a snapshot.
+
+### Changed
+
+- A campaign without a template whose content is a complete HTML document (`<!doctype html>` or `<html>`) is sent as it is. Until now the built-in layout was put around it, one document inside the other.
+
+### Upgrading
+
+- One migration (`add_separate_to_marketing_lists_table`, two columns). `separate` is false and `from_name` empty for every existing list, so nothing changes for any of them.
+
 ## 2.43.0 - 2026-12-08
 
 ### Added

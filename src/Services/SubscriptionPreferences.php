@@ -69,11 +69,16 @@ class SubscriptionPreferences
 
     public function forSubscription(Subscription $subscription): PreferenceCenter
     {
-        $contactSuppressed = $this->contactIsSuppressed($subscription);
+        // Whoever holds a list for somebody else shows it to nobody but its own
+        // subscribers, and those see nothing of the installation.
+        $separate = $subscription->onSeparateList();
+        $contactSuppressed = ! $separate && $this->contactIsSuppressed($subscription);
         $mine = $this->subscriptionsOfThePerson($subscription);
         $gate = $this->gateVerdict($subscription, $mine);
 
-        $rows = $this->lists->all()->map(function (MailingList $list) use ($mine, $subscription, $contactSuppressed, $gate) {
+        $visible = fn (MailingList $list) => $separate ? $list->handle === $subscription->list_handle : ! $list->separate;
+
+        $rows = $this->lists->all()->filter($visible)->map(function (MailingList $list) use ($mine, $subscription, $contactSuppressed, $gate) {
             $row = $mine->get($list->handle);
             $rowSuppressed = $row ? $this->statusIsSuppression($row->status) : false;
 

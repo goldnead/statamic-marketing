@@ -238,7 +238,7 @@ class SingleSend
         }
 
         // 3 — preference / opt-out. Fail closed, same as the list path.
-        if ($this->contactOptedOut($subscription)) {
+        if (! $list->separate && $this->contactOptedOut($subscription)) {
             return SingleSendResult::blocked('opted_out');
         }
 

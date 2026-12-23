@@ -149,7 +149,9 @@ class CampaignRenderer
      */
     public function templateAtSendTime(Campaign $campaign): string
     {
-        $layout = $this->resolveTemplateHtml($campaign->templateHandle);
+        $layout = $this->bringsOwnDocument($campaign)
+            ? '{{ content }}'
+            : $this->resolveTemplateHtml($campaign->templateHandle);
 
         // Callback statt Ersatz-String: ein `$` oder `\` im Kampagnentext waere
         // sonst eine Rueckwaertsreferenz und wuerde stillschweigend etwas
@@ -221,14 +223,28 @@ class CampaignRenderer
             $this->parse($this->expandBlockPlaceholders($campaign, $variables), $variables)
         );
 
-        $templateHtml = $this->resolveTemplateHtml($campaign->templateHandle);
+        // A campaign without a template that brings a whole document is the mail
+        // already. The built-in layout around it would nest two documents.
+        $templateHtml = $this->bringsOwnDocument($campaign)
+            ? '{{ content }}'
+            : $this->resolveTemplateHtml($campaign->templateHandle);
 
         $html = $this->parse($templateHtml, array_merge($variables, ['content' => $content]));
-        $text = $this->textPart($content, $html, $campaign->templateHandle, $plainVariables);
+        $text = $this->textPart(
+            $this->bringsOwnDocument($campaign) ? '' : $content,
+            $html,
+            $campaign->templateHandle,
+            $plainVariables,
+        );
         $html = $this->ensurePreheader($html, $templateHtml, (string) $variables['preheader']);
 
         $html = $this->ensureSelfServiceFooter($html, $variables, $subscription);
-        $html = $this->ensurePostalLine($html);
+
+        // Our address does not stand under somebody else's mail. Whoever keeps
+        // such a list puts the customer's own into the content.
+        if (! $list->separate) {
+            $html = $this->ensurePostalLine($html);
+        }
 
         if ($message) {
             // Before click tracking, so the counter wraps the login link and
@@ -256,7 +272,15 @@ class CampaignRenderer
             text: $text,
             unsubscribeUrl: $variables['unsubscribe_url'],
             oneClickUnsubscribeUrl: $variables['one_click_unsubscribe_url'],
+            separateList: $list->separate ? $list : null,
         );
+    }
+
+    /** Is the content a complete HTML document, with no template named to put around it? */
+    protected function bringsOwnDocument(Campaign $campaign): bool
+    {
+        return ($campaign->templateHandle ?? '') === ''
+            && preg_match('/\A\s*(?:<!doctype\s+html|<html[\s>])/i', $campaign->content) === 1;
     }
 
     /**
@@ -621,7 +645,13 @@ class CampaignRenderer
         // otherwise. The one-click URL is what a mail provider POSTs for the
         // RFC 8058 header and stays on marketing unconditionally. See
         // Support/PreferenceLink.
-        $unsubscribeUrl = $subscription ? $this->links->manage($subscription->token) : '#';
+        // A list kept for somebody else has no place among the installation's own
+        // preferences, so its link leads to marketing's page as well.
+        $unsubscribeUrl = match (true) {
+            $subscription === null => '#',
+            $list->separate => $this->links->oneClick($subscription->token),
+            default => $this->links->manage($subscription->token),
+        };
         $oneClickUrl = $subscription ? $this->links->oneClick($subscription->token) : '#';
 
         $firstName = $subscription?->first_name;

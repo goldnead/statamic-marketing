@@ -106,7 +106,7 @@ class ContactSubscriptionsPanel
             ->all();
 
         $options = $this->lists->all()
-            ->reject(fn ($list) => in_array($list->handle, $taken, true))
+            ->reject(fn ($list) => $list->separate || in_array($list->handle, $taken, true))
             ->map(fn ($list) => [
                 'value' => $list->handle,
                 'label' => $list->name,
@@ -152,6 +152,7 @@ class ContactSubscriptionsPanel
 
         return Subscription::query()
             ->where('email_normalized', EmailNormalizer::normalize($email))
+            ->whereNotIn('list_handle', $this->lists->all()->filter(fn ($list) => $list->separate)->pluck('handle'))
             ->orderByDesc('subscribed_at')
             ->orderByDesc('id')
             ->get();

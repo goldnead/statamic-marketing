@@ -798,6 +798,10 @@ class SubscriptionService
      */
     protected function syncContactOnSubscribe(Subscription $subscription, array $metadata = []): void
     {
+        if ($subscription->onSeparateList()) {
+            return;
+        }
+
         LeadHub::ingest([
             'email' => $subscription->email,
             'type' => 'marketing.subscribed',
@@ -826,6 +830,10 @@ class SubscriptionService
 
     protected function syncContactOnUnsubscribe(Subscription $subscription, array $metadata = []): void
     {
+        if ($subscription->onSeparateList()) {
+            return;
+        }
+
         $contact = $subscription->contact_uuid
             ? LeadHub::find($subscription->contact_uuid)
             : LeadHub::findByEmail($subscription->email);

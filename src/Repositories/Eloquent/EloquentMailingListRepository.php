@@ -32,6 +32,8 @@ class EloquentMailingListRepository implements MailingListRepository
             'name' => $list->name,
             'description' => $list->description,
             'double_opt_in' => $list->doubleOptIn,
+            'separate' => $list->separate,
+            'from_name' => $list->fromName,
         ]);
 
         return $list;
@@ -49,6 +51,8 @@ class EloquentMailingListRepository implements MailingListRepository
             name: $record->name,
             description: $record->description,
             doubleOptIn: $record->double_opt_in,
+            separate: (bool) $record->separate,
+            fromName: $record->from_name,
         );
     }
 }

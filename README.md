@@ -746,6 +746,61 @@ brand in the URL, no session, nothing for a visitor to get wrong — and that
 only holds while a handle has exactly one owner. Creating a duplicate is
 refused with a message naming the brand that holds it.
 
+## A list you keep for somebody else
+
+A platform whose customers write to their own people needs a list per customer,
+and those people are not the platform's contacts. Mark such a list `separate`:
+
+```yaml
+# content/marketing/lists/choir_7.yaml
+name: Klangwerk
+double_opt_in: true
+separate: true
+from_name: 'Klangwerk e. V.'
+```
+
+or in code, through the repository (either driver):
+
+```php
+app(MailingListRepository::class)->save(new MailingList(
+    handle: 'choir_7',
+    name: 'Klangwerk',
+    doubleOptIn: true,
+    separate: true,
+    fromName: 'Klangwerk e. V.',
+));
+```
+
+What that changes, for this list only:
+
+- **No LeadHub contact.** Signing up, confirming, being mailed, bouncing and
+  unsubscribing create no contact, set no tag and write nothing on a contact who
+  already exists under that address. A send does not ask for one either: the
+  opt-out of your own contacts says nothing about the customer's mail. Tags of a
+  tag link stay on the subscription (`meta.tags`).
+- **No place in anybody's preferences.** The list does not appear in the
+  preference centre of your own subscribers. Its own mails link to the
+  unsubscribe page of this addon.
+- **The mails carry `from_name`**, the confirmation as well as a campaign that
+  names no sender of its own, also where your brand declares one. Only the name:
+  the address still has to belong to the account you send through. Use
+  `reply_to` on the campaign to let answers reach the customer.
+- **No postal line of yours.** `footer.postal_line` is not added to these mails.
+  Put the customer's own into the content.
+- **No snapshot.** Where `statamic-email-templates` records what was sent, these
+  campaigns are left out, so that deleting one deletes all of it.
+
+If your code renders the whole mail itself, give the campaign a complete HTML
+document as `content` and no template: it is sent as it is, without the built-in
+layout around it. `{{ … }}` in it is still read as Antlers, so escape braces in
+text the customer typed.
+
+The suppression list still holds. An address that bounced hard or complained is
+not mailed for anybody.
+
+There is no switch for this in the Control Panel: these lists are made by the
+code that knows the customer. Editing one there keeps both settings.
+
 ## Configuration highlights (`config/marketing.php`)
 
 | Key | Default | Purpose |

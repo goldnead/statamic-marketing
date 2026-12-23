@@ -4,6 +4,8 @@ namespace Goldnead\Marketing\Models;
 
 use Goldnead\BrandContext\Concerns\HasBrand;
 use Goldnead\Leadhub\Support\EmailNormalizer;
+use Goldnead\Marketing\Contracts\Repositories\MailingListRepository;
+use Goldnead\Marketing\Data\MailingList;
 use Goldnead\Marketing\Sending\ConfirmationResult;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -222,6 +224,12 @@ class Subscription extends Model
     public function isSubscribed(): bool
     {
         return $this->status === self::STATUS_SUBSCRIBED;
+    }
+
+    /** Kept for somebody else: this person is not a contact of the installation. See {@see MailingList::$separate}. */
+    public function onSeparateList(): bool
+    {
+        return app(MailingListRepository::class)->find((string) $this->list_handle)->separate ?? false;
     }
 
     public function isPending(): bool
