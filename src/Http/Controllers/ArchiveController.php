@@ -74,7 +74,8 @@ class ArchiveController extends Controller
         // rendered — the renderer needs it for `{{ list.name }}`. There is no
         // page to show, so there is no page: 404, like everything else the
         // archive cannot serve.
-        if (! $list) {
+        // Nor is the mail of somebody else's list ours to put on the web.
+        if (! $list || $list->separate) {
             abort(404);
         }
 
@@ -137,7 +138,9 @@ class ArchiveController extends Controller
     protected function released(): Collection
     {
         return $this->campaigns->all()
-            ->filter(fn (Campaign $campaign) => $campaign->isArchived())
+            // What `show()` answers 404 for is not listed either.
+            ->filter(fn (Campaign $campaign) => $campaign->isArchived()
+                && ($this->lists->find((string) $campaign->listHandle)->separate ?? true) === false)
             ->sortByDesc(fn (Campaign $campaign) => $campaign->sentAt?->getTimestamp() ?? 0)
             ->values();
     }

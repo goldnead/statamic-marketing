@@ -142,7 +142,8 @@ class TagLinks
      */
     public function apply(Subscription $subscription, array $tags): void
     {
-        if ($this->leadhubAvailable()) {
+        // Nobody on a list kept for somebody else is a contact here.
+        if ($this->leadhubAvailable() && ! $subscription->onSeparateList()) {
             $this->applyToContact($subscription, $tags);
 
             return;

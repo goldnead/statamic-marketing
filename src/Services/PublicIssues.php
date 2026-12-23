@@ -125,8 +125,9 @@ class PublicIssues
 
         // The renderer needs the list (`{{ list.name }}`). A list that was
         // deleted afterwards leaves an issue that cannot be rendered, and an
-        // issue that cannot be rendered is not shown.
-        if (! $list) {
+        // issue that cannot be rendered is not shown. Nor is a mail to a list
+        // kept for somebody else.
+        if (! $list || $list->separate) {
             return null;
         }
 

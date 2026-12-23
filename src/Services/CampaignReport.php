@@ -356,12 +356,29 @@ class CampaignReport
     // -- Rows ---------------------------------------------------------------
 
     /**
+     * Contact links for the people behind these messages, none on a list kept
+     * for somebody else. A campaign has one list, so one message answers that
+     * for all of them.
+     *
+     * @param  Collection<int, Message>|Collection<int, Message|null>  $messages
+     * @return array<string, string>
+     */
+    protected function contactLinks(Collection $messages): array
+    {
+        $messages = $messages->filter();
+
+        return $messages->first()?->subscription?->onSeparateList()
+            ? []
+            : $this->contacts->forEmails($messages->pluck('email')->all());
+    }
+
+    /**
      * @param  EloquentCollection<int, Message>|Collection<int, Message>  $messages
      * @return list<array<string, mixed>>
      */
     public function deliveryRows($messages): array
     {
-        $links = $this->contacts->forEmails(collect($messages)->pluck('email')->all());
+        $links = $this->contactLinks(collect($messages));
 
         return collect($messages)->map(fn (Message $message) => [
             'id' => $message->uuid,
@@ -386,7 +403,7 @@ class CampaignReport
     public function openRows($messages): array
     {
         $messages = collect($messages);
-        $links = $this->contacts->forEmails($messages->pluck('email')->all());
+        $links = $this->contactLinks($messages);
         $split = $this->openSplit($messages->pluck('id')->all());
 
         return $messages->map(function (Message $message) use ($links, $split) {
@@ -436,9 +453,7 @@ class CampaignReport
     public function ratingRows($ratings): array
     {
         $ratings = collect($ratings);
-        $links = $this->contacts->forEmails(
-            $ratings->map(fn (Rating $rating) => $rating->message?->email)->all()
-        );
+        $links = $this->contactLinks($ratings->map(fn (Rating $rating) => $rating->message));
 
         return $ratings->map(function (Rating $rating) use ($links) {
             $email = (string) ($rating->message->email ?? '');
@@ -464,9 +479,7 @@ class CampaignReport
     protected function eventRows($events, callable $extra): array
     {
         $events = collect($events);
-        $links = $this->contacts->forEmails(
-            $events->map(fn (MessageEvent $event) => $event->message?->email)->all()
-        );
+        $links = $this->contactLinks($events->map(fn (MessageEvent $event) => $event->message));
 
         return $events->map(function (MessageEvent $event) use ($links, $extra) {
             // `->` rather than `?->`: `??` already has isset() semantics, so a

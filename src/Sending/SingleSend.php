@@ -238,14 +238,15 @@ class SingleSend
         }
 
         // 3 — preference / opt-out. Fail closed, same as the list path.
-        if ($this->contactOptedOut($subscription)) {
+        if (! $list->separate && $this->contactOptedOut($subscription)) {
             return SingleSendResult::blocked('opted_out');
         }
 
         $brandId = $subscription->brand_id === null ? null : (int) $subscription->brand_id;
 
-        // 4 — frequency cap. Asked here, about the window that ends now.
-        if (! $this->cap->allows($email, $class, $brandId)) {
+        // 4 — frequency cap. Asked here, about the window that ends now. Not
+        // for a list kept for somebody else: the budget is about our mails.
+        if (! $list->separate && ! $this->cap->allows($email, $class, $brandId)) {
             $retry = max(1, (int) config('marketing.frequency_cap.defer.retry_after_minutes', 1440));
 
             return SingleSendResult::deferred('frequency_cap', $retry);
@@ -296,7 +297,9 @@ class SingleSend
 
         // After delivery, never before it. A mail that threw did not reach
         // anybody and may not consume their budget.
-        $this->cap->record($email, $class, $brandId, $reference);
+        if (! $list->separate) {
+            $this->cap->record($email, $class, $brandId, $reference);
+        }
 
         // Und aus demselben Grund an derselben Stelle: was rausging, wird
         // festgehalten, was nicht rausging, nicht.
