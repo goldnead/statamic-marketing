@@ -1,5 +1,6 @@
 <?php
 
+use Goldnead\BrandContext\Map\MapPeriod;
 use Goldnead\BrandContext\Sending\SenderIdentity;
 use Goldnead\Leadhub\Models\Contact;
 use Goldnead\Leadhub\Models\Event;
@@ -16,6 +17,8 @@ use Goldnead\Marketing\Events\CampaignSent;
 use Goldnead\Marketing\Events\MarketingSubscribed;
 use Goldnead\Marketing\Events\MarketingUnsubscribed;
 use Goldnead\Marketing\Events\SubscriptionPending;
+use Goldnead\Marketing\Integrations\Leadhub\ContactSubscriptionsPanel;
+use Goldnead\Marketing\Integrations\Map\NewsletterMapObjects;
 use Goldnead\Marketing\Mail\CampaignMail;
 use Goldnead\Marketing\Mail\ConfirmSubscriptionMail;
 use Goldnead\Marketing\Models\MailLogEntry;
@@ -26,6 +29,7 @@ use Goldnead\Marketing\Services\CampaignRenderer;
 use Goldnead\Marketing\Services\CampaignReport;
 use Goldnead\Marketing\Services\CampaignSender;
 use Goldnead\Marketing\Services\EspEventProcessor;
+use Goldnead\Marketing\Services\PublicIssues;
 use Goldnead\Marketing\Services\SubscriptionPreferences;
 use Goldnead\Marketing\Services\SubscriptionService;
 use Goldnead\Marketing\Support\TagLinks;
@@ -275,6 +279,30 @@ it('lets a document that prints the preheader itself do so once', function (): v
     expect(substr_count(app(CampaignRenderer::class)->render($this->campaign, $this->choir, $subscription)->html, 'In the cathedral'))->toBe(1);
 });
 
+it('shows up neither on the web nor beside a contact nor on the map, also after the list is gone', function (): void {
+    config(['marketing.issues.public_after_days' => 0]);
+    $this->actingAs(tap(User::make()->email('admin@example.test')->makeSuper())->save());
+    $contact = Contact::create(['email' => 'fan@example.test']);
+    $this->service->subscribe($this->choir, 'fan@example.test');
+    // Released by mistake: the button in the control panel is there for every campaign.
+    $this->campaign->inArchive = true;
+    $this->campaign->issueNumber = 7;
+    app(CampaignSender::class)->queue($this->campaign);
+    expect(Message::query()->sole()->status)->toBe(Message::STATUS_SENT);
+
+    $look = function () use ($contact): void {
+        $this->get(route('marketing.archive.show', 'choir-mail'))->assertNotFound();
+        $this->get(route('marketing.archive.index'))->assertOk()->assertDontSee('choir-mail');
+        expect(app(PublicIssues::class)->all())->toBeEmpty()
+            ->and(app(ContactSubscriptionsPanel::class)($contact)['rows'] ?? [])->toBe([])
+            ->and((new NewsletterMapObjects)->metric('newsletter', MapPeriod::lastDays(30))->value)->toBe(0);
+    };
+
+    $look();
+    app(MailingListRepository::class)->delete('choir_7');
+    $look();
+});
+
 it('links to its own unsubscribe page, also with a preference centre installed', function (): void {
     marketingFakePreferenceCenterClass();
     marketingFakePreferenceCenterRoute();
@@ -286,6 +314,8 @@ it('links to its own unsubscribe page, also with a preference centre installed',
         ->and($renderer->variables($this->campaign, $this->own, $own)['unsubscribe_url'])->not->toBe(route('marketing.unsubscribe', $own->token));
 
     $this->service->unsubscribe($choir);
+    $this->get(route('marketing.unsubscribe', $choir->token))->assertOk()->assertViewHas('preferencesUrl', null);
+    app(MailingListRepository::class)->delete('choir_7');
     $this->get(route('marketing.unsubscribe', $choir->token))->assertOk()->assertViewHas('preferencesUrl', null);
 });
 

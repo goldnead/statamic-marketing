@@ -114,7 +114,7 @@ class UnsubscribeController extends Controller
             // Null on a bare install, and the template then says nothing about
             // preferences at all. Offering a door that is not there was the
             // other half of the duplication.
-            'preferencesUrl' => $links->centerAvailable() && ! $list?->separate ? $links->manage($token) : null,
+            'preferencesUrl' => $links->centerAvailable() && ! $subscription->onSeparateList() ? $links->manage($token) : null,
         ]);
     }
 }

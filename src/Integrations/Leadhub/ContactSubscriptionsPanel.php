@@ -152,7 +152,7 @@ class ContactSubscriptionsPanel
 
         return Subscription::query()
             ->where('email_normalized', EmailNormalizer::normalize($email))
-            ->whereNotIn('list_handle', $this->lists->all()->filter(fn ($list) => $list->separate)->pluck('handle'))
+            ->where('separate', false)
             ->orderByDesc('subscribed_at')
             ->orderByDesc('id')
             ->get();
