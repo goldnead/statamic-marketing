@@ -115,12 +115,13 @@ class StartCampaignJob implements ShouldQueue
         // was put to automations at all (null answers never count).
         $sequencePaused = 0;
         $asked = false;
-        $pausing = $this->pausesForSequences($campaign);
+        // Nobody on a list kept for somebody else has a contact to ask, and our
+        // sequences hold back our newsletter, not theirs.
+        $separate = app(MailingListRepository::class)->find((string) $campaign->listHandle)->separate ?? false;
+        $pausing = ! $separate && $this->pausesForSequences($campaign);
         // Resolved here and not injected: callers that run `handle()` by hand
         // pass the first four dependencies, and that signature stays.
         $automations = app(AutomationsBridge::class);
-        // Nobody on a list kept for somebody else has a contact to ask.
-        $separate = app(MailingListRepository::class)->find((string) $campaign->listHandle)->separate ?? false;
 
         try {
             Subscription::query()
@@ -296,7 +297,10 @@ class StartCampaignJob implements ShouldQueue
             $campaign->sentAt = CarbonImmutable::now();
             $campaigns->save($campaign);
 
-            event(new CampaignSent($campaign));
+            // Automations and webhooks wait for it, and they are ours.
+            if (! $separate) {
+                event(new CampaignSent($campaign));
+            }
         }
     }
 

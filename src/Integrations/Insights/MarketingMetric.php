@@ -6,6 +6,7 @@ use Goldnead\Marketing\Contracts\Repositories\CampaignRepository;
 use Goldnead\Marketing\Contracts\Repositories\MailingListRepository;
 use Goldnead\StatamicInsights\Contracts\Metric;
 use Goldnead\StatamicInsights\Support\TableMetric;
+use Illuminate\Database\Query\Builder;
 use Throwable;
 
 /**
@@ -94,6 +95,25 @@ abstract class MarketingMetric extends TableMetric
     protected function brandColumn(): ?string
     {
         return 'brand_id';
+    }
+
+    /**
+     * Every figure reads through here, so this is where the lists kept for
+     * somebody else stay out: their readers and their mails are not this
+     * installation's. By the mark on the subscription, which outlives the list.
+     */
+    protected function brandScoped(Builder $rows, ?string $column = null): Builder
+    {
+        $rows = parent::brandScoped($rows, $column);
+
+        if ($this->table() === 'marketing_subscriptions') {
+            return $rows->where('marketing_subscriptions.separate', false);
+        }
+
+        return $rows->whereNotExists(fn (Builder $theirs) => $theirs
+            ->from('marketing_subscriptions')
+            ->whereColumn('marketing_subscriptions.id', 'marketing_messages.subscription_id')
+            ->where('marketing_subscriptions.separate', true));
     }
 
     // -- Handles into names --------------------------------------------------

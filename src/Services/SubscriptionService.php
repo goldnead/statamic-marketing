@@ -8,6 +8,7 @@ use Goldnead\Marketing\Contracts\SenderIdentityResolver;
 use Goldnead\Marketing\Data\MailingList;
 use Goldnead\Marketing\Events\MarketingSubscribed;
 use Goldnead\Marketing\Events\MarketingUnsubscribed;
+use Goldnead\Marketing\Events\SubscriptionEvent;
 use Goldnead\Marketing\Events\SubscriptionPending;
 use Goldnead\Marketing\Exceptions\ConfirmationLinkExpired;
 use Goldnead\Marketing\Mail\ConfirmSubscriptionMail;
@@ -149,7 +150,7 @@ class SubscriptionService
 
         if ($list->usesDoubleOptIn() && ! ($options['skip_confirmation'] ?? false)) {
             $subscription->confirmation = $this->sendConfirmationMail($list, $subscription);
-            event(new SubscriptionPending($subscription));
+            $this->announce(new SubscriptionPending($subscription));
 
             return $subscription;
         }
@@ -530,9 +531,21 @@ class SubscriptionService
 
         $this->syncContactOnSubscribe($subscription, $metadata);
 
-        event(new MarketingSubscribed($subscription));
+        $this->announce(new MarketingSubscribed($subscription));
 
         return $subscription;
+    }
+
+    /**
+     * Automations and webhooks listen to these events, and what they start is
+     * the installation's: a welcome mail, a row in its CRM. Nobody on a list
+     * kept for somebody else signed up for that, so they are not told.
+     */
+    protected function announce(SubscriptionEvent $event): void
+    {
+        if (! $event->subscription->onSeparateList()) {
+            event($event);
+        }
     }
 
     public function unsubscribeByToken(string $token, array $metadata = []): ?Subscription
@@ -584,7 +597,7 @@ class SubscriptionService
 
         $this->afterUnsubscribe('LeadHub sync', fn () => $this->syncContactOnUnsubscribe($subscription, $metadata));
 
-        $this->afterUnsubscribe('unsubscribed event', fn () => event(new MarketingUnsubscribed($subscription, $metadata)));
+        $this->afterUnsubscribe('unsubscribed event', fn () => $this->announce(new MarketingUnsubscribed($subscription, $metadata)));
 
         return $subscription;
     }

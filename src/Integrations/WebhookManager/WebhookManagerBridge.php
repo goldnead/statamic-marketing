@@ -7,6 +7,7 @@ use Goldnead\Marketing\Events\MarketingSubscribed;
 use Goldnead\Marketing\Events\MarketingUnsubscribed;
 use Goldnead\Marketing\Events\MessageBounced;
 use Goldnead\Marketing\Events\MessageComplained;
+use Goldnead\Marketing\Events\MessageEventBase;
 use Goldnead\Marketing\Events\SubscriptionPending;
 use Goldnead\WebhookManager\Events\TriggerDetected;
 use Goldnead\WebhookManager\Facades\WebhookManager;
@@ -90,6 +91,12 @@ class WebhookManagerBridge
     protected function dispatch(string $handle, object $event): void
     {
         try {
+            // A bounce on a list kept for somebody else carries an address
+            // that is not ours to pass on.
+            if ($event instanceof MessageEventBase && $event->message->subscription?->onSeparateList()) {
+                return;
+            }
+
             $trigger = WebhookManager::triggers()->get($handle);
 
             if (! $trigger) {

@@ -6,7 +6,8 @@
 
 - Lists kept for somebody else (`MailingList::$separate`, `separate: true` in YAML, new column on `marketing_lists`), for a platform whose customers write to their own people. Subscribers of such a list never become LeadHub contacts, nothing is written on a contact who exists under the same address, and a send does not ask for one. The list stays out of everybody else's preference centre, and its mails link to the addon's own unsubscribe page. The suppression list still holds. See README, "A list you keep for somebody else".
 - `MailingList::$fromName` (`from_name`): the sender name of the confirmation mail, and on a separate list also of campaigns that name none. The address stays that of the installation.
-- Campaigns on a separate list go out without `footer.postal_line` and are not recorded as a snapshot.
+- Campaigns on a separate list go out without `footer.postal_line` and are not recorded as a snapshot. They neither count towards the frequency cap nor wait for it, and are not held back by a running sequence. One that names a segment is refused: a segment is made of contacts.
+- What happens on a separate list stays there: no automation trigger, no webhook, no link to a contact in the control panel, and nothing in the Insights figures. The public sign-up endpoint answers 404 for it; the platform calls `SubscriptionService::subscribeWithConsent()` behind a form of its own.
 
 ### Changed
 
@@ -14,7 +15,8 @@
 
 ### Upgrading
 
-- One migration (`add_separate_to_marketing_lists_table`, two columns). `separate` is false and `from_name` empty for every existing list, so nothing changes for any of them.
+- One migration (`add_separate_to_marketing_lists_table`: two columns on `marketing_lists`, one on `marketing_subscriptions`). `separate` is false and `from_name` empty for everything that exists, so nothing changes for any of it. Run it before the first sign-up: a new subscription writes the column.
+- `separate` belongs to a list from its first subscriber on. The mark is copied to each subscription when it is created; switching the list later does not change the people already on it.
 
 ## 2.43.0 - 2026-12-08
 

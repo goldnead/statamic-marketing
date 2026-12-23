@@ -64,10 +64,35 @@ class SubscriptionPreferences
     {
         $subscription = Subscription::query()->where('token', $token)->first();
 
-        return $subscription ? $this->forSubscription($subscription) : null;
+        return $subscription ? $this->center($subscription) : null;
     }
 
+    /**
+     * The page for somebody who was found by address, not by a link in a mail.
+     *
+     * The caller brings one of the person's subscriptions, usually the newest.
+     * That may be one on a list kept for somebody else, and this page is about
+     * ours: one of our own takes its place, and without any there is nothing
+     * to show.
+     */
     public function forSubscription(Subscription $subscription): PreferenceCenter
+    {
+        if (! $subscription->onSeparateList()) {
+            return $this->center($subscription);
+        }
+
+        $own = Subscription::query()
+            ->where('email_normalized', $subscription->email_normalized)
+            ->where('separate', false)
+            ->orderByDesc('id')
+            ->first();
+
+        return $own
+            ? $this->center($own)
+            : new PreferenceCenter(subscription: $subscription, rows: collect(), contactSuppressed: false);
+    }
+
+    protected function center(Subscription $subscription): PreferenceCenter
     {
         // Whoever holds a list for somebody else shows it to nobody but its own
         // subscribers, and those see nothing of the installation.

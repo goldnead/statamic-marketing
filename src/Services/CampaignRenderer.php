@@ -236,7 +236,11 @@ class CampaignRenderer
             $campaign->templateHandle,
             $plainVariables,
         );
-        $html = $this->ensurePreheader($html, $templateHtml, (string) $variables['preheader']);
+        $html = $this->ensurePreheader(
+            $html,
+            $this->bringsOwnDocument($campaign) ? $campaign->content : $templateHtml,
+            (string) $variables['preheader'],
+        );
 
         $html = $this->ensureSelfServiceFooter($html, $variables, $subscription);
 

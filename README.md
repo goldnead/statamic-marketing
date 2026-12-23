@@ -789,11 +789,20 @@ What that changes, for this list only:
   Put the customer's own into the content.
 - **No snapshot.** Where `statamic-email-templates` records what was sent, these
   campaigns are left out, so that deleting one deletes all of it.
+- **Nothing of yours reacts.** No automation starts, no webhook fires, the
+  frequency cap neither counts these mails nor holds them back, the control panel
+  links nobody to a contact, and Insights leaves the list out. A campaign that
+  names a segment is refused.
+- **No public door.** The subscribe endpoint answers 404 for it. Build your own
+  form and call `SubscriptionService::subscribeWithConsent()`.
+
+Decide this when you create the list. Each subscription takes the mark over when
+it is created, and keeps it when the list changes or goes.
 
 If your code renders the whole mail itself, give the campaign a complete HTML
 document as `content` and no template: it is sent as it is, without the built-in
-layout around it. `{{ … }}` in it is still read as Antlers, so escape braces in
-text the customer typed.
+layout around it. It is still read as Antlers, the subject too: escape braces in
+text the customer typed, and the `@` of `@props`, `@aware` and `@cascade`.
 
 The suppression list still holds. An address that bounced hard or complained is
 not mailed for anybody.
