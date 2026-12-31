@@ -105,26 +105,37 @@ class EspEventProcessor
             return $here();
         }
 
+        // An unsubscribe ends one subscription. Without a message nobody says
+        // of which brand, so with several only the current one is touched.
+        if ($event['type'] === 'unsubscribe' && $byBrand->count() > 1) {
+            Log::warning('Marketing received an unsubscribe without a message for an address several brands hold; only the current brand applied it.', [
+                'provider' => $provider,
+                'email_hash' => substr(hash('sha256', (string) EmailNormalizer::normalize($event['email'])), 0, 16),
+                'brands' => $byBrand->keys()->all(),
+            ]);
+
+            return $here();
+        }
+
         $listed = false;
-        $first = true;
 
         foreach ($byBrand as $brandId => $subscriptions) {
             $scoped = $event;
 
             // A bounce is a property of the mailbox and global on the list:
-            // written once. A complaint is listed per brand, and the list's
-            // dedupe key knows no brand, so each brand needs its own event id.
-            $scoped['skip_list'] = $event['type'] === 'bounce' && ! $first;
+            // written once, by the first brand that manages to. A complaint is
+            // listed per brand, and the list's dedupe key knows no brand, so
+            // each brand needs its own event id.
+            $scoped['skip_list'] = $event['type'] === 'bounce' && $listed;
             $id = $event['meta']['event_id'] ?? $event['meta']['message_id'] ?? null;
 
-            if ($event['type'] === 'complaint' && $byBrand->count() > 1 && is_scalar($id)) {
+            if ($event['type'] === 'complaint' && is_scalar($id)) {
                 $scoped['meta']['event_id'] = $id.':'.$brandId;
             }
 
             [, $took] = $brands->runFor((int) $brandId, fn (): array => $this->apply($subscriptions, $message, $scoped, $provider));
 
             $listed = $listed || $took;
-            $first = false;
         }
 
         return [true, $listed];

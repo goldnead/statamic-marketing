@@ -420,6 +420,27 @@ it('applies a Lettermint complaint to every brand that holds the address', funct
         ->and(SuppressionEvent::query()->where('email_normalized', 'jane@example.com')->count())->toBe(2);
 });
 
+it('keeps an unsubscribe without a message inside the current brand when several hold the address', function (): void {
+    $brandB = lmSecondBrand();
+    [$other] = lmSubscriberWithMail($brandB, 'jane@example.com', separate: true);
+
+    lettermint(lmMessageEvent('message.unsubscribed'))->assertOk();
+
+    expect($this->subscription->fresh()?->status)->toBe(Subscription::STATUS_UNSUBSCRIBED)
+        ->and(Subscription::query()->acrossBrands()->find($other->id)->status)->toBe(Subscription::STATUS_SUBSCRIBED);
+});
+
+it('applies an unsubscribe without a message in the one brand that holds the address', function (): void {
+    $brandB = lmSecondBrand();
+    [$other] = lmSubscriberWithMail($brandB, 'only-b@example.com');
+
+    lettermint(lmMessageEvent('message.unsubscribed', ['recipient' => 'only-b@example.com']))
+        ->assertOk()
+        ->assertJson(['handled' => true]);
+
+    expect(Subscription::query()->acrossBrands()->find($other->id)->status)->toBe(Subscription::STATUS_UNSUBSCRIBED);
+});
+
 it('processes a mail of another brand in that brand, so its separate list stays separate', function (): void {
     $brandB = lmSecondBrand();
     [$separate, $message] = lmSubscriberWithMail($brandB, 'jane@example.com', separate: true);
