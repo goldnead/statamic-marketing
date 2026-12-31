@@ -4,9 +4,11 @@ use Goldnead\BrandContext\Facades\BrandContext;
 use Goldnead\BrandContext\Models\Brand;
 use Goldnead\Leadhub\Facades\LeadHub;
 use Goldnead\Leadhub\Models\Contact;
+use Goldnead\Leadhub\Models\Event;
 use Goldnead\Marketing\Contracts\Repositories\MailingListRepository;
 use Goldnead\Marketing\Data\MailingList;
 use Goldnead\Marketing\Models\Message;
+use Goldnead\Marketing\Models\MessageEvent;
 use Goldnead\Marketing\Models\Subscription;
 use Goldnead\Marketing\Services\EspEventProcessor;
 use Goldnead\Marketing\Services\SubscriptionService;
@@ -365,4 +367,74 @@ it('writes the suppression event only once per provider event id', function (): 
     lettermint($event)->assertOk();
 
     expect(SuppressionEvent::query()->where('email_normalized', 'jane@example.com')->count())->toBe(1);
+});
+
+/** Multi-brand mode with a second brand, as a web request sees it: the default brand is current. */
+function lmSecondBrand(): Brand
+{
+    config()->set('brand-context.multi_brand', true);
+    app('brand-context')->forget();
+
+    $brandB = Brand::create(['handle' => 'brand-b', 'name' => 'Brand B']);
+    BrandContext::setCurrent(BrandContext::default());
+
+    return $brandB;
+}
+
+/** @return array{Subscription, Message} */
+function lmSubscriberWithMail(Brand $brand, string $email, bool $separate = false): array
+{
+    return BrandContext::runFor($brand, function () use ($email, $separate): array {
+        $lists = app(MailingListRepository::class);
+        $lists->save(new MailingList(handle: 'news-b', name: 'News B', doubleOptIn: false, separate: $separate));
+        $subscription = app(SubscriptionService::class)->subscribe($lists->find('news-b'), $email);
+
+        return [$subscription, Message::create([
+            'campaign_handle' => 'b-1',
+            'subscription_id' => $subscription->id,
+            'email' => $email,
+            'status' => Message::STATUS_SENT,
+            'sent_at' => now(),
+        ])];
+    });
+}
+
+it('applies a Lettermint complaint to every brand that holds the address', function (): void {
+    $brandB = lmSecondBrand();
+    lmSubscriberWithMail($brandB, 'jane@example.com');
+
+    $payload = lmMessageEvent('message.spam_complaint');
+    lettermint($payload)->assertOk()->assertJson(['handled' => true]);
+
+    // A redelivery writes nothing twice, for either brand.
+    Cache::flush();
+    lettermint($payload)->assertOk();
+
+    $statuses = Subscription::query()->acrossBrands()->where('email_normalized', 'jane@example.com')->pluck('status')->all();
+    $rows = Goldnead\Suppression\Models\Suppression::query()->where('email_normalized', 'jane@example.com')->get();
+
+    expect($statuses)->toBe([Subscription::STATUS_COMPLAINED, Subscription::STATUS_COMPLAINED])
+        ->and($rows->pluck('brand_id')->map(fn ($id) => (int) $id)->sort()->values()->all())
+        ->toBe([(int) $this->subscription->brand_id, (int) $brandB->id])
+        ->and($rows->pluck('reason')->unique()->all())->toBe([Reasons::COMPLAINT])
+        ->and(SuppressionEvent::query()->where('email_normalized', 'jane@example.com')->count())->toBe(2);
+});
+
+it('processes a mail of another brand in that brand, so its separate list stays separate', function (): void {
+    $brandB = lmSecondBrand();
+    [$separate, $message] = lmSubscriberWithMail($brandB, 'jane@example.com', separate: true);
+    $processor = app(EspEventProcessor::class);
+
+    $processor->process(['RecordType' => 'Bounce', 'Type' => 'SoftBounce', 'ID' => 1, 'Email' => 'jane@example.com', 'Metadata' => ['marketing_message' => $message->uuid]], 'postmark');
+    $processor->process(['RecordType' => 'SubscriptionChange', 'SuppressSending' => true, 'Recipient' => 'jane@example.com', 'Metadata' => ['marketing_message' => $message->uuid]], 'postmark');
+
+    $events = MessageEvent::query()->acrossBrands()->where('message_id', $message->id)->get();
+
+    // Brand A has a contact of the same address; the mail of B's separate list must not reach it.
+    expect(Event::query()->withoutGlobalScopes()->where('source_id', $message->uuid)->count())->toBe(0)
+        ->and($events)->toHaveCount(2)
+        ->and($events->pluck('brand_id')->map(fn ($id) => (int) $id)->unique()->all())->toBe([(int) $brandB->id])
+        ->and(Subscription::query()->acrossBrands()->find($separate->id)->status)->toBe(Subscription::STATUS_UNSUBSCRIBED)
+        ->and($this->subscription->fresh()?->status)->toBe(Subscription::STATUS_SUBSCRIBED)
+        ->and((int) BrandContext::currentId())->toBe((int) BrandContext::defaultId());
 });

@@ -40,15 +40,99 @@ class EspEventProcessor
         }
 
         $message = $event['message_uuid']
-            // Across brands on purpose: a webhook has no current brand, and in
-            // multi-brand mode the brand scope would hide every message. The
-            // uuid is unique, and the message then tells which brand the mail
-            // came from (needed to scope a complaint).
+            // Across brands on purpose: the brand current in a webhook request
+            // is not the one that sent the mail, and the brand scope would hide
+            // the message. The uuid is unique, and the message then tells which
+            // brand the mail came from.
             ? Message::query()->acrossBrands()->where('uuid', $event['message_uuid'])->first()
             : null;
 
-        $subscriptions = $this->resolveSubscriptions($message, $event['email']);
+        [$matched, $listed] = $this->applyPerBrand($message, $event, $provider);
 
+        // Handled means something was applied. An event for an address with no
+        // subscription and no matching message changed nothing, and reporting
+        // it as handled made a lost unsubscribe look like a processed one.
+        $handled = in_array($event['type'], ['bounce', 'complaint', 'unsubscribe'], true)
+            && ($message !== null || $matched || $listed);
+
+        if (! $handled) {
+            Log::warning('Marketing received a '.$event['type'].' event that matched no subscription or message; nothing was applied.', [
+                'type' => $event['type'],
+                'provider' => $provider,
+                'email_hash' => $event['email'] ? substr(hash('sha256', (string) EmailNormalizer::normalize($event['email'])), 0, 16) : null,
+                'message_uuid' => $event['message_uuid'],
+            ]);
+        }
+
+        return [
+            'ok' => true,
+            'handled' => $handled,
+            'type' => $event['type'],
+            'email' => $event['email'],
+            'message' => 'Processed '.$event['type'].' event.',
+        ];
+    }
+
+    /**
+     * Applies the event in the brand it belongs to. With a message that is the
+     * brand of the message. Without one (Lettermint names none) it is every
+     * brand that holds a subscription for the address, one after the other.
+     * Without multi-brand mode nothing is switched.
+     *
+     * @return array{0:bool, 1:bool} whether a subscription matched, and whether the suppression list took the event
+     */
+    protected function applyPerBrand(?Message $message, array $event, ?string $provider): array
+    {
+        $brands = app('brand-context');
+        $here = fn (): array => $this->apply($this->resolveSubscriptions($message, $event['email']), $message, $event, $provider);
+
+        if (! $brands->multiBrandEnabled()) {
+            return $here();
+        }
+
+        if ($message?->brand_id) {
+            return $brands->runFor((int) $message->brand_id, $here);
+        }
+
+        $byBrand = $event['email']
+            ? Subscription::query()->acrossBrands()
+                ->where('email_normalized', EmailNormalizer::normalize($event['email']))
+                ->get()
+                ->groupBy('brand_id')
+            : collect();
+
+        if ($byBrand->isEmpty()) {
+            return $here();
+        }
+
+        $listed = false;
+        $first = true;
+
+        foreach ($byBrand as $brandId => $subscriptions) {
+            $scoped = $event;
+
+            // A bounce is a property of the mailbox and global on the list:
+            // written once. A complaint is listed per brand, and the list's
+            // dedupe key knows no brand, so each brand needs its own event id.
+            $scoped['skip_list'] = $event['type'] === 'bounce' && ! $first;
+            $id = $event['meta']['event_id'] ?? $event['meta']['message_id'] ?? null;
+
+            if ($event['type'] === 'complaint' && $byBrand->count() > 1 && is_scalar($id)) {
+                $scoped['meta']['event_id'] = $id.':'.$brandId;
+            }
+
+            [, $took] = $brands->runFor((int) $brandId, fn (): array => $this->apply($subscriptions, $message, $scoped, $provider));
+
+            $listed = $listed || $took;
+            $first = false;
+        }
+
+        return [true, $listed];
+    }
+
+    /** @return array{0:bool, 1:bool} see {@see applyPerBrand()} */
+    protected function apply($subscriptions, ?Message $message, array $event, ?string $provider): array
+    {
         // Whether the suppression list took the event. It can, even when no
         // subscription matched: a bounce for a buyer or a login address is
         // exactly what the list is for.
@@ -69,28 +153,7 @@ class EspEventProcessor
             default => null,
         };
 
-        // Handled means something was applied. An event for an address with no
-        // subscription and no matching message changed nothing, and reporting
-        // it as handled made a lost unsubscribe look like a processed one.
-        $handled = in_array($event['type'], ['bounce', 'complaint', 'unsubscribe'], true)
-            && ($message !== null || $subscriptions->isNotEmpty() || $listed);
-
-        if (! $handled) {
-            Log::warning('Marketing received a '.$event['type'].' event that matched no subscription or message; nothing was applied.', [
-                'type' => $event['type'],
-                'provider' => $provider,
-                'email_hash' => $event['email'] ? substr(hash('sha256', (string) EmailNormalizer::normalize($event['email'])), 0, 16) : null,
-                'message_uuid' => $event['message_uuid'],
-            ]);
-        }
-
-        return [
-            'ok' => true,
-            'handled' => $handled,
-            'type' => $event['type'],
-            'email' => $event['email'],
-            'message' => 'Processed '.$event['type'].' event.',
-        ];
+        return [$subscriptions->isNotEmpty(), $listed];
     }
 
     /**
@@ -278,7 +341,7 @@ class EspEventProcessor
         $email = $event['email'] ?: $subscriptions->first()?->email;
         $email = is_string($email) ? trim($email) : '';
 
-        if ($email === '') {
+        if ($email === '' || ($event['skip_list'] ?? false)) {
             return false;
         }
 
