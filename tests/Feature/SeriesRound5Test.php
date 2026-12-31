@@ -22,7 +22,10 @@ use Goldnead\Marketing\Services\SubscriptionService;
 use Goldnead\Marketing\Services\VariantAssigner;
 use Goldnead\Marketing\Support\LayoutBlocks;
 use Goldnead\Suppression\Contracts\Gate;
+use Illuminate\Bus\UniqueLock;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
@@ -162,6 +165,172 @@ it('stößt bei Termin-Ereignissen einen einzigen gebündelten Sync-Job an', fun
     r5Term('2026-10-24 20:00', [], $event);
     r5Term('2026-10-31 20:00', [], $event);
 
+    Queue::assertPushed(SyncSeriesJob::class, 1);
+});
+
+/**
+ * Production: Postgres, cache store `database`. A job's unique lock is taken
+ * the moment the dispatch is built — inside the caller's transaction, `afterCommit()`
+ * only defers the push. A lock that is already held makes the INSERT into
+ * `cache_locks` fail, the framework answers with an UPDATE in the same
+ * transaction, and Postgres refuses it (25P02) and every later statement of
+ * the caller. SQLite does not poison a transaction, so the test asserts the
+ * property that prevents it: nothing touches `cache_locks` before the
+ * caller's transaction has committed.
+ */
+function r5UseDatabaseCacheStore(): void
+{
+    Schema::create('cache', function ($table): void {
+        $table->string('key')->primary();
+        $table->mediumText('value');
+        $table->integer('expiration');
+    });
+    Schema::create('cache_locks', function ($table): void {
+        $table->string('key')->primary();
+        $table->string('owner');
+        $table->integer('expiration');
+    });
+
+    config(['cache.default' => 'database', 'cache.stores.database' => [
+        'driver' => 'database',
+        'table' => 'cache',
+        'lock_table' => 'cache_locks',
+    ]]);
+    app('cache')->forgetDriver('database');
+    app()->forgetInstance('cache.store');
+
+    // Under MySQL the DDL above commits implicitly and ends the transaction
+    // RefreshDatabase wrapped the test in, while Laravel's counter still says
+    // one. A SAVEPOINT then runs in autocommit, and the rollback of a failed
+    // DB::transaction() dies on "SAVEPOINT trans2 does not exist" with the
+    // counter stuck at two. Open the transaction again so the connection and
+    // its counter agree. The callers also mark the schema as changed: the two
+    // cache tables outlive the test's rollback and the next one must migrate
+    // from scratch.
+    $connection = DB::connection();
+    if ($connection->transactionLevel() > 0 && ! $connection->getPdo()->inTransaction()) {
+        $connection->getPdo()->beginTransaction();
+    }
+}
+
+/** @return ArrayObject<int, array{sql: string, level: int}> */
+function r5RecordLockStatements(): ArrayObject
+{
+    $log = new ArrayObject;
+
+    DB::listen(function ($query) use ($log): void {
+        if (str_contains($query->sql, 'cache_locks')) {
+            $log[] = ['sql' => $query->sql, 'level' => DB::transactionLevel()];
+        }
+    });
+
+    return $log;
+}
+
+it('nimmt den Unique-Lock des Sync-Jobs nicht innerhalb der Transaktion des Aufrufers', function (): void {
+    Queue::fake();
+    r5UseDatabaseCacheStore();
+    $this->schemaWasChanged(); // DDL commits under MySQL, see the helper
+    r5Template();
+    $event = Event::create(['title' => 'Tour Transaktion']);
+    $event->publish();
+
+    // The bundle is already open: the second term inside ten seconds.
+    $brandId = app()->bound('brand-context') ? app('brand-context')->currentId() : null;
+    expect((new UniqueLock(app(Repository::class)))->acquire(new SyncSeriesJob($brandId)))->toBeTrue();
+
+    $log = r5RecordLockStatements();
+    $baseLevel = DB::transactionLevel();
+
+    DB::transaction(function () use ($event, $log, $baseLevel): void {
+        r5Term('2026-10-17 20:00', [], $event);
+
+        $inside = array_filter($log->getArrayCopy(), fn (array $s): bool => $s['level'] > $baseLevel);
+        expect($inside)->toBe([], 'cache_locks was touched inside the open transaction');
+
+        // The statement that followed in production and failed with 25P02.
+        $event->update(['title' => 'Tour Transaktion, später']);
+    });
+
+    expect(DB::transactionLevel())->toBe($baseLevel);
+    // The attempt did happen, after the commit: a dispatch that got lost
+    // altogether would pass the assertions above just as well.
+    expect(array_filter($log->getArrayCopy(), fn (array $s): bool => $s['level'] === $baseLevel))->not->toBe([]);
+    Queue::assertNothingPushed(); // the lock was held: this term shares the open bundle
+});
+
+it('reiht nach dem Commit genau einen Job ein, auch bei mehreren Terminen in einer Transaktion', function (): void {
+    Queue::fake();
+    r5UseDatabaseCacheStore();
+    $this->schemaWasChanged(); // DDL commits under MySQL, see the helper
+    r5Template();
+    $event = Event::create(['title' => 'Tour Transaktion drei']);
+    $event->publish();
+
+    $log = r5RecordLockStatements();
+    $baseLevel = DB::transactionLevel();
+
+    DB::transaction(function () use ($event, $log, $baseLevel): void {
+        r5Term('2026-10-17 20:00', [], $event);
+        r5Term('2026-10-24 20:00', [], $event);
+        r5Term('2026-10-31 20:00', [], $event);
+
+        $inside = array_filter($log->getArrayCopy(), fn (array $s): bool => $s['level'] > $baseLevel);
+        expect($inside)->toBe([], 'cache_locks was touched inside the open transaction');
+        Queue::assertNothingPushed();
+    });
+
+    Queue::assertPushed(SyncSeriesJob::class, 1);
+});
+
+it('nimmt keinen Lock und reiht nichts ein, wenn die Transaktion zurückgerollt wird', function (): void {
+    Queue::fake();
+    r5UseDatabaseCacheStore();
+    $this->schemaWasChanged(); // DDL commits under MySQL, see the helper
+    r5Template();
+    $event = Event::create(['title' => 'Tour Rollback']);
+    $event->publish();
+
+    $log = r5RecordLockStatements();
+    $baseLevel = DB::transactionLevel();
+
+    try {
+        DB::transaction(function () use ($event): void {
+            r5Term('2026-10-17 20:00', [], $event);
+
+            throw new RuntimeException('the caller fails after the term was saved');
+        });
+    } catch (RuntimeException) {
+        // expected: the transaction rolled back
+    }
+
+    expect(DB::transactionLevel())->toBe($baseLevel)
+        ->and($log->getArrayCopy())->toBe([]);
+    Queue::assertNothingPushed();
+});
+
+it('wartet bei verschachtelten Transaktionen auf den Commit der äußersten', function (): void {
+    Queue::fake();
+    r5UseDatabaseCacheStore();
+    $this->schemaWasChanged(); // DDL commits under MySQL, see the helper
+    r5Template();
+    $event = Event::create(['title' => 'Tour verschachtelt']);
+    $event->publish();
+
+    $log = r5RecordLockStatements();
+    $baseLevel = DB::transactionLevel();
+
+    DB::transaction(function () use ($event, $log): void {
+        DB::transaction(function () use ($event): void {
+            r5Term('2026-10-17 20:00', [], $event);
+        });
+
+        // The inner transaction is through, the outer one is still open.
+        expect($log->getArrayCopy())->toBe([], 'cache_locks was touched inside the outer transaction');
+        Queue::assertNothingPushed();
+    });
+
+    expect(DB::transactionLevel())->toBe($baseLevel);
     Queue::assertPushed(SyncSeriesJob::class, 1);
 });
 
