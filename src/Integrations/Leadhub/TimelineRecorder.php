@@ -183,6 +183,10 @@ class TimelineRecorder
         }
 
         try {
+            if ($message->subscription?->onSeparateList()) {
+                return;
+            }
+
             // The summary is built in here, not passed in. It resolves the
             // campaign through the repository, and a corrupt campaign file is
             // exactly the kind of thing that must not escape: this runs on the

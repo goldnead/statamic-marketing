@@ -228,7 +228,7 @@ class CheckTagAction implements AutomationAction
     {
         $fromContact = [];
 
-        if (class_exists(LeadHub::class)) {
+        if (class_exists(LeadHub::class) && ! $subscription->onSeparateList()) {
             $contact = $subscription->contact_uuid ? LeadHub::find((string) $subscription->contact_uuid) : null;
             $contact ??= LeadHub::findByEmail((string) $subscription->email);
 

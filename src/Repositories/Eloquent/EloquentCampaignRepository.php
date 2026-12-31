@@ -98,6 +98,7 @@ class EloquentCampaignRepository implements CampaignRepository
             'series' => $campaign->series,
             'source_key' => $campaign->sourceKey,
             'meta' => $campaign->meta,
+            'issue_number' => $campaign->issueNumber,
         ];
     }
 
@@ -140,6 +141,7 @@ class EloquentCampaignRepository implements CampaignRepository
             series: $record->series,
             sourceKey: $record->source_key,
             meta: (array) ($record->meta ?? []),
+            issueNumber: $record->issue_number !== null ? (int) $record->issue_number : null,
         );
     }
 }

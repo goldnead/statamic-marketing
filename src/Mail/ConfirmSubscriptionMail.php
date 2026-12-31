@@ -39,6 +39,12 @@ class ConfirmSubscriptionMail extends Mailable
             );
         }
 
+        // A list kept for somebody else asks in their name. Only the name: the
+        // address has to belong to the account the transport sends through.
+        if ($this->list->fromName !== null) {
+            $this->from[0]['name'] = $this->list->fromName;
+        }
+
         // The confirmation link is not signed and survives a click counter on
         // its own, but a message whose links the provider has not touched is
         // still the better one — and the host has configured this once, for

@@ -4,6 +4,8 @@ namespace Goldnead\Marketing\Models;
 
 use Goldnead\BrandContext\Concerns\HasBrand;
 use Goldnead\Leadhub\Support\EmailNormalizer;
+use Goldnead\Marketing\Contracts\Repositories\MailingListRepository;
+use Goldnead\Marketing\Data\MailingList;
 use Goldnead\Marketing\Sending\ConfirmationResult;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -71,6 +73,10 @@ use Illuminate\Support\Str;
  *                                     synced. Null on a pending sign-up — a
  *                                     shortcut to the person, never the
  *                                     identity itself.
+ * @property bool $separate The list was kept for somebody else when this row
+ *                          was created, see {@see MailingList::$separate}.
+ *                          Copied from the list, so that it holds after the
+ *                          list is gone.
  */
 class Subscription extends Model
 {
@@ -106,6 +112,7 @@ class Subscription extends Model
     protected $guarded = [];
 
     protected $casts = [
+        'separate' => 'boolean',
         'meta' => 'array',
         'subscribed_at' => 'datetime',
         'confirmed_at' => 'datetime',
@@ -124,6 +131,7 @@ class Subscription extends Model
             // link: `confirmation_sent_at` is what says one was ever issued,
             // and until then this string has never left the database.
             $subscription->confirmation_token ??= Str::random(48);
+            $subscription->separate ??= app(MailingListRepository::class)->find((string) $subscription->list_handle)->separate ?? false;
             $subscription->email_normalized = EmailNormalizer::normalize((string) $subscription->email);
             $subscription->uniqueness_key = static::uniquenessKeyFor(
                 (string) $subscription->list_handle,
@@ -222,6 +230,12 @@ class Subscription extends Model
     public function isSubscribed(): bool
     {
         return $this->status === self::STATUS_SUBSCRIBED;
+    }
+
+    /** Kept for somebody else: this person is not a contact of the installation. See {@see MailingList::$separate}. */
+    public function onSeparateList(): bool
+    {
+        return (bool) $this->separate;
     }
 
     public function isPending(): bool
