@@ -169,7 +169,8 @@ class CampaignMail extends Mailable
         // told about is one nobody can trust. Throttled per pair so a fan-out
         // over a list writes it once, notice rather than warning because the
         // outcome is correct — only surprising.
-        $brandAddress = (string) ($this->from[0]['address'] ?? '');
+        // Not empty here: the empty case returned above.
+        $brandAddress = (string) $this->from[0]['address'];
 
         if (! SaidRecently::shouldSay('campaign-from:'.$this->campaign->fromEmail.'>'.$brandAddress)) {
             return;
