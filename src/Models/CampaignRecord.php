@@ -23,6 +23,8 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $source_key The term a series child belongs to
  *                                   (`occurrence:<uuid>`). Null on ordinary
  *                                   campaigns.
+ * @property int|null $issue_number "Ausgabe #N" of a weekly issue, null on
+ *                                  every other campaign.
  * @property array|null $meta The term snapshot (`meta['event']`) a series
  *                            child renders, or on a template the series
  *                            settings (`meta['series']`).

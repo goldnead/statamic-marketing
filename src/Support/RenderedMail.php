@@ -2,6 +2,8 @@
 
 namespace Goldnead\Marketing\Support;
 
+use Goldnead\Marketing\Data\MailingList;
+
 class RenderedMail
 {
     /**
@@ -13,6 +15,8 @@ class RenderedMail
      *                                          endpoint, because that obligation may not depend on an
      *                                          optional package. Defaults to the footer link so a caller
      *                                          constructing this by hand keeps the old behaviour.
+     * @param  MailingList|null  $separateList  The list, when it is kept for somebody else: the
+     *                                          mail then carries their name and not our postal line.
      */
     public function __construct(
         public string $subject,
@@ -20,6 +24,7 @@ class RenderedMail
         public string $text,
         public string $unsubscribeUrl,
         public ?string $oneClickUnsubscribeUrl = null,
+        public ?MailingList $separateList = null,
     ) {
         $this->oneClickUnsubscribeUrl ??= $this->unsubscribeUrl;
     }

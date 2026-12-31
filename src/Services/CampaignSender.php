@@ -198,7 +198,9 @@ class CampaignSender
         // reported; this holds what a person decided — an unsubscribe with
         // global opt-out on, or an editor setting it in the CRM. Neither
         // implies the other, so both are asked.
-        if ($this->contactSaysNever($email)) {
+        // Neither is asked for a list kept for somebody else: what a person
+        // told us says nothing about the customer's mail.
+        if (! $list->separate && $this->contactSaysNever($email)) {
             throw new InvalidArgumentException(
                 "[{$email}] is marked do-not-contact in the CRM and cannot be mailed, not even as a ".
                 'test. Someone unsubscribed this address or set the flag by hand; clear it there if '.
@@ -250,8 +252,18 @@ class CampaignSender
             throw new InvalidArgumentException("Campaign [{$campaign->handle}] has no subject.");
         }
 
-        if (! $campaign->listHandle || ! $this->lists->find($campaign->listHandle)) {
+        $list = $campaign->listHandle ? $this->lists->find($campaign->listHandle) : null;
+
+        if (! $list) {
             throw new InvalidArgumentException("Campaign [{$campaign->handle}] has no valid mailing list.");
+        }
+
+        // A segment is made of our contacts, and nobody on such a list is one.
+        // It would go out to nobody and call itself sent.
+        if ($list->separate && ($campaign->segmentHandle ?? '') !== '') {
+            throw new InvalidArgumentException(
+                "Campaign [{$campaign->handle}] names a segment, but the list [{$list->handle}] is kept for somebody else and has no contacts to narrow."
+            );
         }
     }
 

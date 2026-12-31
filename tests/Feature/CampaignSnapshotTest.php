@@ -210,6 +210,17 @@ it('macht aus zwei Einzelversanden derselben Kampagne keine zwei Aufzeichnungen 
     expect(Snapshots::$recorded[0]['template'])->toBe(Snapshots::$recorded[1]['template']);
 });
 
+it('haelt von der Post auf einer fremden Liste nichts fest', function (): void {
+    app(MailingListRepository::class)->save(new MailingList(handle: 'choir_7', name: 'Klangwerk', doubleOptIn: false, separate: true));
+    $liste = app(MailingListRepository::class)->find('choir_7');
+    $this->campaign->listHandle = 'choir_7';
+
+    $abo = app(SubscriptionService::class)->subscribe($liste, 'dora@example.com');
+
+    expect(app(SingleSend::class)->send($this->campaign, $liste, $abo->fresh())->wasSent())->toBeTrue()
+        ->and(Snapshots::$recorded)->toBeEmpty();
+});
+
 it('haelt fuer einen Vorlagen-Versand ohne Kampagne nichts fest', function (): void {
     $abo = app(SubscriptionService::class)->subscribe($this->list, 'frida@example.com', ['first_name' => 'Frida']);
 

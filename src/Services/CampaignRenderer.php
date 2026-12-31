@@ -15,6 +15,7 @@ use Goldnead\Marketing\Models\Rating;
 use Goldnead\Marketing\Models\Subscription;
 use Goldnead\Marketing\Support\LayoutBlocks;
 use Goldnead\Marketing\Support\PreferenceLink;
+use Goldnead\Marketing\Support\PublicIssueHtml;
 use Goldnead\Marketing\Support\RenderedMail;
 use Goldnead\Marketing\Support\StatamicReferences;
 use Illuminate\Support\Facades\Log;
@@ -82,6 +83,29 @@ class CampaignRenderer
     }
 
     /**
+     * The campaign text alone, rendered with nobody in it: no layout around
+     * it, so no footer, no self-service links and no postal line, and no
+     * message, so no tracking. For a site that shows an issue in its own page
+     * ({@see PublicIssues}) rather than as the
+     * mail document {@see renderForArchive()} returns.
+     *
+     * Same variables as the archive, so a greeting resolves to the neutral
+     * word. What a campaign author wrote into the text itself that is meant
+     * for one reader (a `{{ unsubscribe_url }}` link) is still in the result;
+     * removing it is {@see PublicIssueHtml}'s job.
+     */
+    public function renderContentForArchive(Campaign $campaign, MailingList $list): string
+    {
+        $variables = $this->archiveVariables($campaign, $list, $campaign->subject);
+        $variables += $this->ratingVariables(null, null);
+        $variables['preheader'] = $this->parse((string) ($variables['preheader'] ?? ''), $variables);
+
+        return StatamicReferences::toAbsoluteUrls(
+            $this->parse($this->expandBlockPlaceholders($campaign, $variables), $variables)
+        );
+    }
+
+    /**
      * The mail as one named person would read it, for a look and for nothing else.
      *
      * Like {@see renderForArchive()} there is no message, so no link is
@@ -125,7 +149,9 @@ class CampaignRenderer
      */
     public function templateAtSendTime(Campaign $campaign): string
     {
-        $layout = $this->resolveTemplateHtml($campaign->templateHandle);
+        $layout = $this->bringsOwnDocument($campaign)
+            ? '{{ content }}'
+            : $this->resolveTemplateHtml($campaign->templateHandle);
 
         // Callback statt Ersatz-String: ein `$` oder `\` im Kampagnentext waere
         // sonst eine Rueckwaertsreferenz und wuerde stillschweigend etwas
@@ -197,14 +223,32 @@ class CampaignRenderer
             $this->parse($this->expandBlockPlaceholders($campaign, $variables), $variables)
         );
 
-        $templateHtml = $this->resolveTemplateHtml($campaign->templateHandle);
+        // A campaign without a template that brings a whole document is the mail
+        // already. The built-in layout around it would nest two documents.
+        $templateHtml = $this->bringsOwnDocument($campaign)
+            ? '{{ content }}'
+            : $this->resolveTemplateHtml($campaign->templateHandle);
 
         $html = $this->parse($templateHtml, array_merge($variables, ['content' => $content]));
-        $text = $this->textPart($content, $html, $campaign->templateHandle, $plainVariables);
-        $html = $this->ensurePreheader($html, $templateHtml, (string) $variables['preheader']);
+        $text = $this->textPart(
+            $this->bringsOwnDocument($campaign) ? '' : $content,
+            $html,
+            $campaign->templateHandle,
+            $plainVariables,
+        );
+        $html = $this->ensurePreheader(
+            $html,
+            $this->bringsOwnDocument($campaign) ? $campaign->content : $templateHtml,
+            (string) $variables['preheader'],
+        );
 
         $html = $this->ensureSelfServiceFooter($html, $variables, $subscription);
-        $html = $this->ensurePostalLine($html);
+
+        // Our address does not stand under somebody else's mail. Whoever keeps
+        // such a list puts the customer's own into the content.
+        if (! $list->separate) {
+            $html = $this->ensurePostalLine($html);
+        }
 
         if ($message) {
             // Before click tracking, so the counter wraps the login link and
@@ -232,7 +276,15 @@ class CampaignRenderer
             text: $text,
             unsubscribeUrl: $variables['unsubscribe_url'],
             oneClickUnsubscribeUrl: $variables['one_click_unsubscribe_url'],
+            separateList: $list->separate ? $list : null,
         );
+    }
+
+    /** Is the content a complete HTML document, with no template named to put around it? */
+    protected function bringsOwnDocument(Campaign $campaign): bool
+    {
+        return ($campaign->templateHandle ?? '') === ''
+            && preg_match('/\A\s*(?:<!doctype\s+html|<html[\s>])/i', $campaign->content) === 1;
     }
 
     /**
@@ -597,7 +649,13 @@ class CampaignRenderer
         // otherwise. The one-click URL is what a mail provider POSTs for the
         // RFC 8058 header and stays on marketing unconditionally. See
         // Support/PreferenceLink.
-        $unsubscribeUrl = $subscription ? $this->links->manage($subscription->token) : '#';
+        // A list kept for somebody else has no place among the installation's own
+        // preferences, so its link leads to marketing's page as well.
+        $unsubscribeUrl = match (true) {
+            $subscription === null => '#',
+            $list->separate => $this->links->oneClick($subscription->token),
+            default => $this->links->manage($subscription->token),
+        };
         $oneClickUrl = $subscription ? $this->links->oneClick($subscription->token) : '#';
 
         $firstName = $subscription?->first_name;
@@ -898,6 +956,49 @@ class CampaignRenderer
      *
      * @return list<string>
      */
+    /**
+     * The start of every address this installation builds for one subscriber
+     * and of the addon's own machine endpoints (open pixel, click redirect,
+     * one-click unsubscribe), for a caller that has to recognise them in
+     * somebody else's HTML: the public issue pages.
+     *
+     * Asked of the resolvers rather than written down, for the reason given at
+     * {@see selfServiceUrls()}: where those pages live is decided in one place,
+     * and `marketing.routes.prefix` is a setting.
+     *
+     * @return array<int, string>
+     */
+    public function personalLinkPrefixes(): array
+    {
+        $prefixes = $this->selfServiceUrls(new Subscription(['token' => 'x-token-x']));
+
+        $machine = trim((string) config('marketing.routes.prefix', '!/marketing'), '/');
+
+        if ($machine !== '') {
+            $prefixes[] = rtrim(url('/'), '/').'/'.$machine.'/';
+            $prefixes[] = '/'.$machine.'/';
+        }
+
+        return array_values(array_unique($prefixes));
+    }
+
+    /**
+     * Subject and preheader of the public web version: the archive's neutral
+     * variables, so a `{{ first_name }}` in a subject becomes the neutral word
+     * instead of staying in the page title and the address.
+     *
+     * @return array{subject: string, preheader: string}
+     */
+    public function archiveHeadline(Campaign $campaign, MailingList $list): array
+    {
+        $variables = $this->archiveVariables($campaign, $list, $campaign->subject);
+
+        return [
+            'subject' => $this->parse($campaign->subject, $variables),
+            'preheader' => $this->parse((string) $campaign->preheader, $variables),
+        ];
+    }
+
     protected function selfServiceUrls(?Subscription $subscription): array
     {
         $token = $subscription?->token;

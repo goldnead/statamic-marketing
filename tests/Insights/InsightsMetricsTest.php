@@ -235,6 +235,20 @@ it('reports the six figures the campaign screens cannot', function (): void {
     expect((new ClickRate)->value($frage))->toBe(25.0, 'round(1 / 4 * 100, 1)');
 });
 
+/** Somebody else's readers and mails are in none of them, see `Data\MailingList::$separate`. */
+it('leaves out lists kept for somebody else', function (): void {
+    marketingInsightsFixture();
+    $before = array_map(fn (MarketingMetric $metric) => $metric->value(marketingQuery()), marketingMetrics());
+
+    app(MailingListRepository::class)->save(new MailingList(handle: 'choir_7', name: 'Klangwerk', separate: true));
+    $reader = marketingSubscription('fan@example.com', 'choir_7', ['status' => Subscription::STATUS_SUBSCRIBED, 'confirmed_at' => '2026-08-12 10:00:00']);
+    marketingSubscription('weg@example.com', 'choir_7', ['status' => Subscription::STATUS_UNSUBSCRIBED, 'confirmed_at' => '2026-08-12 10:00:00', 'unsubscribed_at' => '2026-08-13 10:00:00']);
+    marketingEvent(marketingMessage($reader, 'choir_mail', '2026-08-17 09:00:00'), MessageEvent::TYPE_CLICK, '2026-08-17 10:00:00', ['url' => 'https://example.com']);
+
+    expect(array_map(fn (MarketingMetric $metric) => $metric->value(marketingQuery()), marketingMetrics()))->toBe($before)
+        ->and(marketingKeyed((new Subscribed)->breakdown(marketingQuery(), 'list_handle')))->not->toHaveKey('choir_7');
+});
+
 /**
  * The machine open is the whole point, so it is asserted on its own.
  *

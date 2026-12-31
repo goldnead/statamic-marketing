@@ -8,11 +8,20 @@ namespace Goldnead\Marketing\Data;
  */
 class MailingList
 {
+    /**
+     * @param  bool  $separate  this installation keeps the list for somebody else, a customer who writes to their own
+     *                          people. Its subscribers are not contacts of this installation: nothing about them is
+     *                          written to or read from LeadHub, and nobody finds the list in their preferences.
+     *                          The suppression list still holds for it.
+     * @param  string|null  $fromName  the sender name of the confirmation mail. The address stays the installation's.
+     */
     public function __construct(
         public string $handle,
         public string $name,
         public ?string $description = null,
         public ?bool $doubleOptIn = null,
+        public bool $separate = false,
+        public ?string $fromName = null,
     ) {}
 
     /** Effective double-opt-in setting, falling back to the config default. */
@@ -30,6 +39,8 @@ class MailingList
             doubleOptIn: array_key_exists('double_opt_in', $data) && $data['double_opt_in'] !== null
                 ? (bool) $data['double_opt_in']
                 : null,
+            separate: (bool) ($data['separate'] ?? false),
+            fromName: $data['from_name'] ?? null,
         );
     }
 
@@ -40,6 +51,6 @@ class MailingList
             'name' => $this->name,
             'description' => $this->description,
             'double_opt_in' => $this->doubleOptIn,
-        ];
+        ] + ($this->separate ? ['separate' => true] : []) + ($this->fromName === null ? [] : ['from_name' => $this->fromName]);
     }
 }

@@ -38,7 +38,9 @@ class SubscribeController extends Controller
 
         $list = $lists->find($data['list']);
 
-        abort_unless($list, 404);
+        // A list kept for somebody else has its own door, built by the platform.
+        // This one would send mail in that customer's name to any address.
+        abort_unless($list && ! $list->separate, 404);
 
         $subscription = $subscriptions->subscribe(
             $list,

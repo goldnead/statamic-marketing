@@ -8,6 +8,7 @@ use Goldnead\Leadhub\Contracts\Repositories\SegmentRepository;
 use Goldnead\Leadhub\Facades\LeadHub;
 use Goldnead\Leadhub\Support\EmailNormalizer;
 use Goldnead\Marketing\Contracts\Repositories\CampaignRepository;
+use Goldnead\Marketing\Contracts\Repositories\MailingListRepository;
 use Goldnead\Marketing\Data\Campaign;
 use Goldnead\Marketing\Events\CampaignSending;
 use Goldnead\Marketing\Events\CampaignSent;
@@ -114,7 +115,10 @@ class StartCampaignJob implements ShouldQueue
         // was put to automations at all (null answers never count).
         $sequencePaused = 0;
         $asked = false;
-        $pausing = $this->pausesForSequences($campaign);
+        // Nobody on a list kept for somebody else has a contact to ask, and our
+        // sequences hold back our newsletter, not theirs.
+        $separate = app(MailingListRepository::class)->find((string) $campaign->listHandle)->separate ?? false;
+        $pausing = ! $separate && $this->pausesForSequences($campaign);
         // Resolved here and not injected: callers that run `handle()` by hand
         // pass the first four dependencies, and that signature stays.
         $automations = app(AutomationsBridge::class);
@@ -123,7 +127,7 @@ class StartCampaignJob implements ShouldQueue
             Subscription::query()
                 ->forList((string) $campaign->listHandle)
                 ->subscribed()
-                ->chunkById((int) config('marketing.sending.chunk', 200), function ($subscriptions) use ($campaign, $contacts, $gate, $variants, $automations, $pausing, $queue, $perMinute, $segmentMemberIds, $ab, $testing, $testPass, $winner, $testLastId, &$index, &$sequencePaused, &$asked) {
+                ->chunkById((int) config('marketing.sending.chunk', 200), function ($subscriptions) use ($campaign, $separate, $contacts, $gate, $variants, $automations, $pausing, $queue, $perMinute, $segmentMemberIds, $ab, $testing, $testPass, $winner, $testLastId, &$index, &$sequencePaused, &$asked) {
                     // One question per chunk rather than one per subscriber.
                     // The addresses this returns never become Message rows at
                     // all — a blocked address must not enter a send, not merely
@@ -147,7 +151,7 @@ class StartCampaignJob implements ShouldQueue
                             continue;
                         }
 
-                        if ($this->contactOptedOut($contacts, $subscription)) {
+                        if (! $separate && $this->contactOptedOut($contacts, $subscription)) {
                             continue;
                         }
 
@@ -293,7 +297,10 @@ class StartCampaignJob implements ShouldQueue
             $campaign->sentAt = CarbonImmutable::now();
             $campaigns->save($campaign);
 
-            event(new CampaignSent($campaign));
+            // Automations and webhooks wait for it, and they are ours.
+            if (! $separate) {
+                event(new CampaignSent($campaign));
+            }
         }
     }
 

@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 env:
-  STATAMIC_CMS_VERSION: '6.42.0'
+  STATAMIC_CMS_VERSION: '6.45.0'
 
 jobs:
   dist-fresh:

@@ -526,6 +526,35 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Public weekly issues
+    |--------------------------------------------------------------------------
+    |
+    | A sent campaign that carries an issue number ("Ausgabe #N") can be read on
+    | the open web a few days after it went out, so the subscribers have it
+    | first. This does not register a route: it is a service
+    | ({@see \Goldnead\Marketing\Services\PublicIssues}) that the site renders
+    | in its own design and its own URLs, which is why it can sit next to a
+    | host page on the same path and does not take one away.
+    |
+    | `public_after_days` is the whole switch. null (the default) means nothing
+    | is public, and a package update publishes nothing. A number is the wait in
+    | full days after `sent_at`; 0 is "as soon as it is sent".
+    |
+    | Only a campaign with an issue number is ever released, never an
+    | announcement or a mail to a segment, and the HTML is the campaign text
+    | only: no layout, so no footer, unsubscribe link or preference link, and
+    | no tracking of any kind (see Support\PublicIssueHtml).
+    |
+    */
+
+    'issues' => [
+        'public_after_days' => env('MARKETING_ISSUES_PUBLIC_AFTER_DAYS') !== null && env('MARKETING_ISSUES_PUBLIC_AFTER_DAYS') !== ''
+            ? (int) env('MARKETING_ISSUES_PUBLIC_AFTER_DAYS')
+            : null,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Newsletter web archive
     |--------------------------------------------------------------------------
     |

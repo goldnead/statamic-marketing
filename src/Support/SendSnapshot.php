@@ -2,6 +2,7 @@
 
 namespace Goldnead\Marketing\Support;
 
+use Goldnead\Marketing\Contracts\Repositories\MailingListRepository;
 use Goldnead\Marketing\Data\Campaign;
 use Goldnead\Marketing\Mail\CampaignMail;
 use Goldnead\Marketing\Services\CampaignRenderer;
@@ -59,6 +60,12 @@ class SendSnapshot
     public static function recordCampaign(Campaign $campaign, ?CampaignRenderer $renderer = null): void
     {
         if (! class_exists(self::SNAPSHOTS)) {
+            return;
+        }
+
+        // Die Schnappschuesse haben kein Loeschkonzept. Die Post von jemand
+        // anderem soll mit seiner Kampagne ganz verschwinden koennen.
+        if (app(MailingListRepository::class)->find((string) $campaign->listHandle)?->separate) {
             return;
         }
 

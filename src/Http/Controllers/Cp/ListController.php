@@ -140,9 +140,10 @@ class ListController extends Controller
 
         // One query for the whole page, not one per row. An address with no
         // LeadHub contact (or a reader who may not open contacts) gets null,
-        // and the table renders it as plain text.
+        // and the table renders it as plain text. So does everybody on a list
+        // kept for somebody else.
         $contacts = app(ContactLinks::class);
-        $contactMap = $contacts->forEmails(collect($page->items())->pluck('email')->all());
+        $contactMap = $list->separate ? [] : $contacts->forEmails(collect($page->items())->pluck('email')->all());
 
         $rows = collect($page->items())->map(fn (Subscription $subscription) => [
             'id' => $subscription->uuid,

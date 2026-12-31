@@ -77,6 +77,7 @@ class NewsletterMapObjects implements ProvidesMapObjects
         return new MapMetric(
             value: Message::query()
                 ->whereIn('campaign_handle', $handles)
+                ->whereRelation('subscription', 'separate', false)
                 ->whereNotNull('sent_at')
                 ->whereBetween('sent_at', [$period->from, $period->to])
                 ->count(),

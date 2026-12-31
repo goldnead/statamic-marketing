@@ -64,16 +64,46 @@ class SubscriptionPreferences
     {
         $subscription = Subscription::query()->where('token', $token)->first();
 
-        return $subscription ? $this->forSubscription($subscription) : null;
+        return $subscription ? $this->center($subscription) : null;
     }
 
+    /**
+     * The page for somebody who was found by address, not by a link in a mail.
+     *
+     * The caller brings one of the person's subscriptions, usually the newest.
+     * That may be one on a list kept for somebody else, and this page is about
+     * ours: one of our own takes its place, and without any there is nothing
+     * to show.
+     */
     public function forSubscription(Subscription $subscription): PreferenceCenter
     {
-        $contactSuppressed = $this->contactIsSuppressed($subscription);
+        if (! $subscription->onSeparateList()) {
+            return $this->center($subscription);
+        }
+
+        $own = Subscription::query()
+            ->where('email_normalized', $subscription->email_normalized)
+            ->where('separate', false)
+            ->orderByDesc('id')
+            ->first();
+
+        return $own
+            ? $this->center($own)
+            : new PreferenceCenter(subscription: $subscription, rows: collect(), contactSuppressed: false);
+    }
+
+    protected function center(Subscription $subscription): PreferenceCenter
+    {
+        // Whoever holds a list for somebody else shows it to nobody but its own
+        // subscribers, and those see nothing of the installation.
+        $separate = $subscription->onSeparateList();
+        $contactSuppressed = ! $separate && $this->contactIsSuppressed($subscription);
         $mine = $this->subscriptionsOfThePerson($subscription);
         $gate = $this->gateVerdict($subscription, $mine);
 
-        $rows = $this->lists->all()->map(function (MailingList $list) use ($mine, $subscription, $contactSuppressed, $gate) {
+        $visible = fn (MailingList $list) => $separate ? $list->handle === $subscription->list_handle : ! $list->separate;
+
+        $rows = $this->lists->all()->filter($visible)->map(function (MailingList $list) use ($mine, $subscription, $contactSuppressed, $gate) {
             $row = $mine->get($list->handle);
             $rowSuppressed = $row ? $this->statusIsSuppression($row->status) : false;
 

@@ -162,7 +162,7 @@ class SendMessageJob implements ShouldQueue
         // campaign is still running must not get the rest of it. SingleSend
         // asks the same question in the same way. Fail closed: no contact to
         // ask is not consent.
-        if ($this->contactOptedOut($subscription)) {
+        if (! $list->separate && $this->contactOptedOut($subscription)) {
             $message->update([
                 'status' => Message::STATUS_SKIPPED,
                 'error' => 'Opted out: the LeadHub contact says do_not_contact, or no contact could be found to ask.',
@@ -185,9 +185,12 @@ class SendMessageJob implements ShouldQueue
         // behind a throttle, a retry or a stopped worker for days; the question
         // is about the window that ends now, not the one that ended when the
         // audience was snapshotted.
+        //
+        // The budget is about OUR mails. A list kept for somebody else neither
+        // spends it nor waits for it.
         $mailClass = $campaign->mailClass();
 
-        if (! $cap->allows($subscription->email, $mailClass, $message->brand_id === null ? null : (int) $message->brand_id)) {
+        if (! $list->separate && ! $cap->allows($subscription->email, $mailClass, $message->brand_id === null ? null : (int) $message->brand_id)) {
             $this->hold($message, $cap, $campaigns, $campaign->handle);
 
             return;
@@ -304,7 +307,7 @@ class SendMessageJob implements ShouldQueue
 
         // After delivery, never before it. A mail that threw did not reach
         // anybody and may not consume their budget.
-        $this->afterSend('frequency cap record', $message, fn () => $cap->record(
+        $this->afterSend('frequency cap record', $message, fn () => $list->separate ? null : $cap->record(
             $subscription->email,
             $mailClass,
             $message->brand_id === null ? null : (int) $message->brand_id,
@@ -602,6 +605,10 @@ class SendMessageJob implements ShouldQueue
             Log::warning($line);
         }
 
-        event(new CampaignSent($campaign, ['failed' => $failed, 'messages' => $total, 'delivery_degraded' => $degraded]));
+        // Automations and webhooks wait for it, and they are ours: not told
+        // about the campaign of a list kept for somebody else.
+        if (! (app(MailingListRepository::class)->find((string) $campaign->listHandle)->separate ?? false)) {
+            event(new CampaignSent($campaign, ['failed' => $failed, 'messages' => $total, 'delivery_degraded' => $degraded]));
+        }
     }
 }

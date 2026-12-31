@@ -27,6 +27,15 @@ class CampaignMail extends Mailable
     {
         $this->decideSender();
 
+        // A list kept for somebody else is written to in their name, also where
+        // the brand has put its own on the message. The address stays: it
+        // belongs to the relay account (see decideSender()).
+        $separate = $this->rendered->separateList;
+
+        if ($separate !== null && ($name = $this->campaign->fromName ?: $separate->fromName)) {
+            $this->from[0]['name'] = $name;
+        }
+
         // Die Abmelde-URL geht in die Ansicht, nicht in den Renderer: eine
         // Mailable rendert ihre Ansichten in der Sprache der Empfängerin, ein
         // Renderer läuft in der Sprache der Anwendung. Und es ist die
@@ -45,7 +54,8 @@ class CampaignMail extends Mailable
                 // Textteil hier — bis 2.23.1 bekam er sie nirgends, obwohl der
                 // Renderer das Gegenteil behauptete. Auf staging gemessen am
                 // 18.09.2026: vier Postfächer, kein Textteil mit Anschrift.
-                'postalLine' => app(PostalLineResolver::class)->line(),
+                // Unsere steht nicht unter der Post von jemand anderem.
+                'postalLine' => $separate === null ? app(PostalLineResolver::class)->line() : null,
             ]);
 
         if ($this->campaign->replyTo) {
