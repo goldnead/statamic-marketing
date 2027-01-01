@@ -27,17 +27,17 @@ use Illuminate\Support\Facades\Log;
 class WebhookManagerBridge
 {
     /**
-     * Marketing event class => [trigger handle, CP label].
+     * Marketing event class => [trigger handle, lang key of the CP label].
      *
      * @var array<class-string, array{0: string, 1: string}>
      */
     public const TRIGGERS = [
-        MarketingSubscribed::class => ['marketing.subscriber.subscribed', 'Marketing — subscriber confirmed'],
-        SubscriptionPending::class => ['marketing.subscriber.pending', 'Marketing — subscriber pending (double opt-in)'],
-        MarketingUnsubscribed::class => ['marketing.subscriber.unsubscribed', 'Marketing — subscriber unsubscribed'],
-        CampaignSent::class => ['marketing.campaign.sent', 'Marketing — campaign sent'],
-        MessageBounced::class => ['marketing.message.bounced', 'Marketing — message bounced'],
-        MessageComplained::class => ['marketing.message.complained', 'Marketing — spam complaint'],
+        MarketingSubscribed::class => ['marketing.subscriber.subscribed', 'marketing::webhooks.subscriber_subscribed'],
+        SubscriptionPending::class => ['marketing.subscriber.pending', 'marketing::webhooks.subscriber_pending'],
+        MarketingUnsubscribed::class => ['marketing.subscriber.unsubscribed', 'marketing::webhooks.subscriber_unsubscribed'],
+        CampaignSent::class => ['marketing.campaign.sent', 'marketing::webhooks.campaign_sent'],
+        MessageBounced::class => ['marketing.message.bounced', 'marketing::webhooks.message_bounced'],
+        MessageComplained::class => ['marketing.message.complained', 'marketing::webhooks.message_complained'],
     ];
 
     protected bool $booted = false;
