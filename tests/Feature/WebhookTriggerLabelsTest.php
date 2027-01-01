@@ -17,6 +17,7 @@ it('labels every trigger as "Marketing: moment" in both languages', function (st
     app()->setLocale($locale);
 
     foreach (WebhookManagerBridge::TRIGGERS as [$handle, $key]) {
-        expect(__($key))->not->toBe($key)->toStartWith('Marketing: ');
+        expect(app('translator')->hasForLocale($key, $locale))->toBeTrue()
+            ->and(__($key))->toStartWith('Marketing: ');
     }
 })->with(['de', 'en']);
