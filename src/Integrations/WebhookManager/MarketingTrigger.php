@@ -24,7 +24,8 @@ class MarketingTrigger implements TriggerInterface
 
     public function label(): string
     {
-        return $this->label;
+        // Translated on read: the bridge boots before the CP user's locale is set.
+        return __($this->label);
     }
 
     public function sourceType(): string
